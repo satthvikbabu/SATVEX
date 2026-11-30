@@ -1,0 +1,9 @@
+ollama
+plyer
+pyttsx3
+SpeechRecognition
+pypdf
+python-docx
+openpyxl
+pandas
+matplotlib

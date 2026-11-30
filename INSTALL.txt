@@ -1,0 +1,19 @@
+SATVEX QUICK INSTALL
+
+A) First-time install from this ZIP
+1. Extract the SATVEX folder.
+2. Double-click SATVEX_Setup.bat.
+3. Wait for the setup to finish.
+4. Install and start Ollama separately, then run: ollama pull llama3.2
+5. Double-click Launch_SATVEX.bat.
+
+B) Create a desktop shortcut
+Double-click Create_Desktop_Shortcut.vbs.
+
+C) Build the Windows EXE
+Double-click build_exe.bat after setup. Find the result in dist\SATVEX\.
+
+D) Protect your data
+Before updating, close SATVEX and copy data\satvex.db to a safe backup location.
+
+If Windows SmartScreen displays a warning for a locally built executable, only continue if you built it yourself and trust the files. SATVEX is not digitally signed.
