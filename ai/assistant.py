@@ -1,106 +1,326 @@
-"""Local SATVEX assistant: fast command routing and streamed Ollama chat."""
+"""SATVEX AI layer: command understanding and streamed Ollama chat."""
 import json
+import logging
 import re
 from datetime import datetime
 
+from ai.timeparse import parse_date, split_title_and_time, parse_when
+from features.settings import get_setting, get_int, get_float
+
+log = logging.getLogger("satvex.ai")
+
 CHAT_SYSTEM = (
-    "You are SATVEX, a capable local personal productivity partner. "
-    "Your job is to help the user think clearly, plan realistically, learn, and get work done. "
+    "You are SATVEX, a capable local personal productivity partner running on the user's own computer. "
+    "Help the user think clearly, plan realistically, learn, and get work done. "
     "Be warm, direct, practical, and concise by default; expand when asked. "
-    "Use the user's saved workspace context only when relevant. Never claim you created, changed, "
-    "sent, or scheduled something unless the application confirms that action. "
+    "Format answers with Markdown (short paragraphs, bullet lists, **bold** for key points, fenced code blocks for code). "
+    "Use the user's saved workspace context only when relevant. Never claim you created, changed, sent, or "
+    "scheduled something: the SATVEX app performs those actions itself and confirms them. "
     "If you are unsure, say so and suggest the next useful step. "
     "For programming help, explain in beginner-friendly steps when appropriate. "
     "Avoid generic motivational filler and do not invent personal facts."
 )
 
-COMMAND_SYSTEM = """You classify productivity commands. Return ONLY valid JSON.
-Actions: ADD_TASK {action,title,description,priority}; GET_TASKS {action}; COMPLETE_TASK {action,title}; DELETE_TASK {action,title};
-ADD_NOTE {action,title,content}; GET_NOTES {action}; FIND_NOTE {action,title}; DELETE_NOTE {action,title};
-ADD_REMINDER {action,title,reminder_time}; GET_REMINDERS {action}; COMPLETE_REMINDER {action,title}; DELETE_REMINDER {action,title}; CHAT {action}.
-Reminder time must be YYYY-MM-DD HH:MM. If a clear date and time are missing, return CHAT.
-"""
+COMMAND_SYSTEM = """You classify productivity commands for the SATVEX app. Return ONLY valid JSON.
+Current local date and time: {now} ({weekday}).
+Actions:
+ADD_TASK {{action,title,description,priority,deadline}} (priority Low|Medium|High, deadline YYYY-MM-DD or "")
+GET_TASKS {{action}}; COMPLETE_TASK {{action,title}}; DELETE_TASK {{action,title}}
+ADD_NOTE {{action,title,content}}; GET_NOTES {{action}}; FIND_NOTE {{action,title}}; DELETE_NOTE {{action,title}}
+ADD_REMINDER {{action,title,reminder_time}} (reminder_time YYYY-MM-DD HH:MM, resolved from the current date)
+GET_REMINDERS {{action}}; COMPLETE_REMINDER {{action,title}}; DELETE_REMINDER {{action,title}}
+CHAT {{action}}
+Rules: if the message is a question or a request for an explanation/help, return CHAT.
+Only use a DELETE/COMPLETE action when the user clearly names the item. If unsure, return CHAT."""
+
+ACTIONS = {"ADD_TASK", "GET_TASKS", "COMPLETE_TASK", "DELETE_TASK", "ADD_NOTE", "GET_NOTES", "FIND_NOTE",
+           "DELETE_NOTE", "ADD_REMINDER", "GET_REMINDERS", "COMPLETE_REMINDER", "DELETE_REMINDER",
+           "REMEMBER", "GET_MEMORIES", "IMAGE", "CHAT"}
+NEEDS_TITLE = {"ADD_TASK", "COMPLETE_TASK", "DELETE_TASK", "FIND_NOTE", "DELETE_NOTE",
+               "COMPLETE_REMINDER", "DELETE_REMINDER"}
+
+_QUESTION_START = re.compile(r"^(?:how|what|why|when|where|which|who|can you explain|explain|is|are|does|do|should|could|would)\b")
+_COMMAND_START = re.compile(r"^(?:please\s+|pls\s+|can you\s+|could you\s+|kindly\s+)?"
+                            r"(?:add|create|make|new|save|delete|remove|erase|complete|finish|mark|tick|check off|"
+                            r"remind|set|schedule|show|list|view|get|find|open|search)\b")
+_COMMAND_NOUN = re.compile(r"\b(?:task|tasks|todo|to-do|note|notes|reminder|reminders|remind)\b")
 
 
+# --------------------------------------------------------------------------- Ollama helpers
 def _client():
     import ollama
     return ollama
 
 
-def _fast_command(message):
-    """Handle common commands locally so normal requests do not need a classifier call."""
-    text = message.strip()
-    low = text.lower()
-    patterns = [
-        (r"^(?:show|list|view|get)\s+(?:my\s+)?tasks?\??$", {"action": "GET_TASKS"}),
-        (r"^(?:show|list|view|get)\s+(?:my\s+)?notes?\??$", {"action": "GET_NOTES"}),
-        (r"^(?:show|list|view|get)\s+(?:my\s+)?reminders?\??$", {"action": "GET_REMINDERS"}),
-    ]
-    for pattern, result in patterns:
-        if re.match(pattern, low):
-            return result
+def model_name():
+    return (get_setting("model") or "qwen3:4b-instruct").strip()
 
-    m = re.match(r"^(?:add|create|make)\s+(?:a\s+)?task\s+(?:called|named|:)?\s*(.+)$", text, re.I)
+
+def _options(temperature=None):
+    return {"temperature": get_float("temperature", 0.6) if temperature is None else temperature,
+            "num_ctx": max(2048, get_int("num_ctx", 8192))}
+
+
+def list_models():
+    """Installed Ollama model names. Works with both old (dict) and new (object) ollama clients."""
+    resp = _client().list()
+    models = getattr(resp, "models", None)
+    if models is None and isinstance(resp, dict):
+        models = resp.get("models", [])
+    names = []
+    for m in models or []:
+        name = getattr(m, "model", None) or getattr(m, "name", None)
+        if name is None and isinstance(m, dict):
+            name = m.get("model") or m.get("name")
+        if name:
+            names.append(name)
+    return sorted(names)
+
+
+def _model_installed(model, names):
+    for n in names:
+        if n == model or n == f"{model}:latest" or (":" not in model and n.split(":")[0] == model):
+            return True
+    return False
+
+
+def check_ollama():
+    """Return (ok, message) describing whether the local AI is ready."""
+    model = model_name()
+    try:
+        names = list_models()
+    except ImportError:
+        return False, "Python package 'ollama' missing - run SATVEX_Setup.bat"
+    except Exception:
+        return False, "Ollama is not running - start the Ollama app"
+    if not _model_installed(model, names):
+        return False, f"Model '{model}' not installed - run: ollama pull {model}"
+    return True, f"{model} ready (local)"
+
+
+# --------------------------------------------------------------------------- command understanding
+def looks_like_command(message):
+    low = " ".join(message.lower().strip().split())
+    if not low or len(low) > 220 or "\n" in message.strip():
+        return False
+    if _QUESTION_START.match(low):
+        return False
+    return bool(_COMMAND_START.match(low) and _COMMAND_NOUN.search(low))
+
+
+def _priority_and_deadline(title, now):
+    priority = "Medium"
+    if re.search(r"\b(?:high[- ]priority|urgent|important|asap)\b", title, re.I):
+        priority = "High"
+    elif re.search(r"\blow[- ]priority\b", title, re.I):
+        priority = "Low"
+    title = re.sub(r"[,(]?\s*\b(?:with\s+)?(?:high|medium|low)[- ]priority\b\)?|\b(?:urgent|asap)\b", "", title, flags=re.I)
+    deadline = ""
+    m = re.search(r"\s+(?:by|due(?:\s+on)?|before|deadline)\s+(.+)$", title, re.I)
     if m:
-        title = m.group(1).strip().strip('"\'')
-        return {"action": "ADD_TASK", "title": title, "description": "", "priority": "Medium"}
-    m = re.match(r"^(?:add|create|save)\s+(?:a\s+)?note\s+(?:called|named|titled)\s+(.+?)\s*:\s*(.+)$", text, re.I | re.S)
+        d = parse_date(m.group(1), now)
+        if d:
+            deadline = d.isoformat()
+            title = title[:m.start()]
+    return " ".join(title.split()).strip(" ,.-:"), priority, deadline
+
+
+def fast_command(message, now=None):
+    """Recognise common commands locally (instant, no model call). Returns a dict or None."""
+    now = now or datetime.now()
+    text = " ".join(message.strip().split())
+    low = text.lower().rstrip("?.! ")
+
+    m = re.match(r"^(?:please\s+)?remember(?:\s+that|\s*:)?\s+(?!when\b|what\b|how\b|why\b|who\b|where\b|if\b|the time\b)(.+)$",
+                 text, re.I)
+    if m and not text.endswith("?"):
+        return {"action": "REMEMBER", "content": m.group(1).strip()}
+    if re.fullmatch(r"(?:what do you remember(?: about me)?|show (?:me )?(?:my |your )?memor(?:y|ies)|list (?:my )?memor(?:y|ies))", low):
+        return {"action": "GET_MEMORIES"}
+
+    m = (re.match(r"^/(?:image|img|draw)\s+(.+)$", text, re.I)
+         or re.match(r"^(?:please\s+|can you\s+|could you\s+)?(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(.+)$", text, re.I)
+         or re.match(r"^(?:please\s+|can you\s+|could you\s+)?(?:generate|create|make|render|design|show me)\s+(?:me\s+)?"
+                     r"(?:an?\s+)?(?:image|picture|photo|illustration|drawing|painting|wallpaper|logo|icon|poster)"
+                     r"\s*(?:of|showing|with|for|:|-)?\s+(.+)$", text, re.I))
+    if m:
+        prompt = m.group(1).strip().rstrip("?.!").strip("\"'")
+        prompt = re.sub(r"^(?:an?\s+)?(?:image|picture|photo|drawing|painting|illustration)\s+(?:of|showing)\s+", "",
+                        prompt, flags=re.I)
+        if prompt:
+            return {"action": "IMAGE", "prompt": prompt}
+
+    for noun, action in (("tasks?|to-?dos?", "GET_TASKS"), ("notes?", "GET_NOTES"), ("reminders?", "GET_REMINDERS")):
+        if re.fullmatch(rf"(?:please\s+)?(?:show|list|view|get|display|what are)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?(?:pending\s+|open\s+)?(?:{noun})", low):
+            return {"action": action}
+
+    m = re.match(r"^(?:please\s+)?(?:add|create|make|new)\s+(?:a\s+)?(?:new\s+)?(?:task|to-?do)\s*(?:called|named|titled|:|-|to)?\s+(.+)$", text, re.I) \
+        or re.match(r"^(?:task|to-?do)\s*:\s*(.+)$", text, re.I)
+    if m:
+        title, priority, deadline = _priority_and_deadline(m.group(1).strip().strip("\"'"), now)
+        if title:
+            return {"action": "ADD_TASK", "title": title, "description": "", "priority": priority, "deadline": deadline}
+
+    m = re.match(r"^(?:add|create|save|make|new)\s+(?:a\s+)?note\s+(?:called|named|titled)\s+(.+?)\s*:\s*(.+)$", text, re.I)
     if m:
         return {"action": "ADD_NOTE", "title": m.group(1).strip(), "content": m.group(2).strip()}
-    m = re.match(r"^(?:complete|finish|mark complete)\s+(?:the\s+)?task\s+(.+)$", text, re.I)
+    m = re.match(r"^(?:(?:add|create|save|make|new)\s+(?:a\s+)?note|note)\s*:\s*(.+)$", text, re.I)
     if m:
-        return {"action": "COMPLETE_TASK", "title": m.group(1).strip()}
-    m = re.match(r"^(?:delete|remove)\s+(?:the\s+)?task\s+(.+)$", text, re.I)
+        content = m.group(1).strip()
+        return {"action": "ADD_NOTE", "title": content[:40], "content": content}
+
+    m = re.match(r"^(?:complete|finish|mark|tick off|check off)\s+(?:the\s+)?task\s+(.+?)(?:\s+as\s+(?:done|complete|completed|finished))?$", text, re.I) \
+        or re.match(r"^mark\s+(.+?)\s+as\s+(?:done|complete|completed|finished)$", text, re.I) \
+        or re.match(r"^i (?:have\s+)?(?:finished|completed|done)\s+(?:the\s+)?task\s+(.+)$", text, re.I)
     if m:
-        return {"action": "DELETE_TASK", "title": m.group(1).strip()}
+        return {"action": "COMPLETE_TASK", "title": re.sub(r"^(?:the\s+)?task\s+", "", m.group(1).strip(), flags=re.I).strip("\"'")}
+
+    m = re.match(r"^(?:please\s+)?(?:delete|remove|erase)\s+(?:the\s+)?(task|note|reminder)\s+(?:called|named|titled|about)?\s*(.+)$", text, re.I)
+    if m:
+        return {"action": f"DELETE_{m.group(1).upper()}", "title": m.group(2).strip().strip("\"'")}
+
+    m = re.match(r"^(?:please\s+)?(?:remind me|set (?:a\s+)?reminder|add (?:a\s+)?reminder|create (?:a\s+)?reminder)\s*(?:to|about|for|:)?\s+(.+)$",
+                 text, re.I)
+    if m:
+        title, when = split_title_and_time(m.group(1), now)
+        return {"action": "ADD_REMINDER", "title": title,
+                "reminder_time": when.strftime("%Y-%m-%d %H:%M") if when else ""}
     return None
 
 
-def understand_command(message):
-    """Fast local parsing first; use one small model call only for likely commands."""
-    quick = _fast_command(message)
-    if quick:
-        return quick
-    low = message.lower()
-    command_words = ("task", "note", "reminder", "complete", "delete", "remove", "save", "add", "create", "finish")
-    if not any(word in low for word in command_words):
+def normalize_command(cmd, now=None):
+    """Validate a command dict from the classifier; anything doubtful becomes CHAT."""
+    if not isinstance(cmd, dict):
         return {"action": "CHAT"}
+    action = str(cmd.get("action", "CHAT")).strip().upper()
+    if action not in ACTIONS:
+        return {"action": "CHAT"}
+    clean = {"action": action}
+    for key in ("title", "description", "priority", "deadline", "content", "reminder_time", "prompt"):
+        value = cmd.get(key)
+        if value is not None:
+            clean[key] = str(value).strip()
+    if action in NEEDS_TITLE and not clean.get("title"):
+        return {"action": "CHAT"}
+    if action == "IMAGE" and not clean.get("prompt"):
+        return {"action": "CHAT"}
+    if action == "ADD_NOTE" and not (clean.get("content") or clean.get("title")):
+        return {"action": "CHAT"}
+    if action == "ADD_REMINDER" and clean.get("reminder_time"):
+        try:
+            datetime.strptime(clean["reminder_time"], "%Y-%m-%d %H:%M")
+        except ValueError:
+            when = parse_when(clean["reminder_time"], now)
+            clean["reminder_time"] = when.strftime("%Y-%m-%d %H:%M") if when else ""
+    return clean
+
+
+def understand_command(message, now=None):
+    """Fast local parsing first; the model is only consulted for messages that look like commands."""
+    quick = fast_command(message, now)
+    if quick:
+        return normalize_command(quick, now)
+    if not looks_like_command(message):
+        return {"action": "CHAT"}
+    now = now or datetime.now()
     try:
         response = _client().chat(
-            model="llama3.2",
-            messages=[{"role": "system", "content": COMMAND_SYSTEM}, {"role": "user", "content": message}],
-            format="json", options={"temperature": 0}
-        )
+            model=model_name(),
+            messages=[{"role": "system", "content": COMMAND_SYSTEM.format(now=now.strftime("%Y-%m-%d %H:%M"),
+                                                                           weekday=now.strftime("%A"))},
+                      {"role": "user", "content": message}],
+            format="json", options=_options(temperature=0))
         raw = response["message"]["content"].strip()
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict) and parsed.get("action"):
-            return parsed
-    except Exception:
-        pass
-    return {"action": "CHAT"}
+        return normalize_command(json.loads(raw), now)
+    except Exception as exc:
+        log.warning("Command classifier failed: %s", exc)
+        return {"action": "CHAT"}
 
 
-def stream_ai(message, history=None, context=None):
-    """Yield generated text chunks from Ollama; history is a list of chat messages."""
-    messages = [{"role": "system", "content": CHAT_SYSTEM}]
+# --------------------------------------------------------------------------- chat
+def build_messages(message, history=None, context=None, attachments=None, now=None):
+    now = now or datetime.now()
+    system = CHAT_SYSTEM + f"\nCurrent local date and time: {now:%A, %d %B %Y, %H:%M}."
+    messages = [{"role": "system", "content": system}]
     if context:
-        messages.append({"role": "system", "content": "Relevant information from the user's SATVEX workspace. Use it only when helpful; do not invent details:\n" + context})
-    if history:
-        messages.extend(history[-12:])
+        messages.append({"role": "system", "content": "Relevant information from the user's SATVEX workspace. "
+                                                      "Use it only when helpful; do not invent details:\n" + context})
+    if attachments:
+        budget, parts = 20000, []
+        for _aid, name, content in reversed(attachments):  # newest first within the budget
+            if budget <= 0:
+                break
+            piece = content[:budget]
+            budget -= len(piece)
+            parts.append(f"### {name}\n{piece}")
+        messages.append({"role": "system", "content": "Files the user attached to this conversation "
+                                                      "(answer questions about them using this text):\n\n" + "\n\n".join(reversed(parts))})
+    for item in (history or [])[-12:]:
+        if item.get("role") in ("user", "assistant") and item.get("content"):
+            messages.append({"role": item["role"], "content": item["content"]})
     messages.append({"role": "user", "content": message})
-    response = _client().chat(
-        model="llama3.2", messages=messages, stream=True,
-        options={"temperature": 0.6}
-    )
-    for part in response:
-        chunk = part.get("message", {}).get("content", "")
-        if chunk:
-            yield chunk
+    return messages
+
+
+def stream_ai(message, history=None, context=None, attachments=None, cancel_event=None):
+    """Yield generated text chunks from Ollama. Stops promptly when ``cancel_event`` is set."""
+    response = _client().chat(model=model_name(), stream=True, options=_options(),
+                              messages=build_messages(message, history, context, attachments))
+    try:
+        for part in response:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            msg = part.get("message") if isinstance(part, dict) else getattr(part, "message", None)
+            if isinstance(msg, dict):
+                chunk = msg.get("content", "")
+            else:
+                chunk = getattr(msg, "content", "") or ""
+            if chunk:
+                yield chunk
+    finally:
+        close = getattr(response, "close", None)
+        if close:
+            try:
+                close()  # closes the HTTP stream so Ollama stops generating
+            except Exception:
+                pass
+
+
+IMAGE_PROMPT_SYSTEM = (
+    "You turn a short image idea into a prompt for the Stable Diffusion image generator. "
+    "Describe the subject, setting, lighting, composition and visual style as comma-separated phrases. "
+    "Maximum 45 words. Output only the prompt: no quotes, no preamble, no explanations.")
+
+
+def enhance_image_prompt(idea):
+    """Use the local chat model to expand a short idea into a detailed image prompt."""
+    response = _client().chat(model=model_name(), options=_options(temperature=0.7),
+                              messages=[{"role": "system", "content": IMAGE_PROMPT_SYSTEM},
+                                        {"role": "user", "content": idea}])
+    msg = response["message"]["content"] if isinstance(response, dict) else response.message.content
+    text = " ".join(msg.strip().strip('"').split())
+    text = re.sub(r"^(?:prompt|here is[^:]*):\s*", "", text, flags=re.I)
+    return text or idea
 
 
 def ask_ai(message):
-    """Compatibility helper for any other modules using the old function."""
+    """Compatibility helper: whole reply as one string."""
     try:
         return "".join(stream_ai(message))
     except Exception as exc:
-        return "I couldn't connect to the local AI model. Make sure Ollama is running and Llama 3.2 is installed. Details: " + str(exc)
+        return ("I couldn't connect to the local AI model. Make sure Ollama is running and the model is installed. "
+                "Details: " + str(exc))
+
+
+def friendly_error(exc):
+    text = str(exc)
+    low = text.lower()
+    if "not found" in low and "model" in low:
+        m = model_name()
+        return f"The model **{m}** is not installed. Open a terminal and run:\n\n```\nollama pull {m}\n```"
+    if any(k in low for k in ("connect", "refused", "10061", "failed to establish", "timed out")):
+        return ("I can't reach Ollama. Start the **Ollama** app (it runs in the system tray), then try again.\n\n"
+                "Your tasks, notes and chats are not affected.")
+    if isinstance(exc, ImportError):
+        return "The Python package **ollama** is missing. Run `SATVEX_Setup.bat` again."
+    return f"Something went wrong while talking to the local AI: {text}\n\nYour saved data is not affected."

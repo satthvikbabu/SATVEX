@@ -1,6 +1,21 @@
+# Python
 __pycache__/
 *.py[cod]
 venv/
-.env
+.venv/
+
+# Personal data: database, backups, images, downloaded models, logs
+data/
 *.db
 *.log
+
+# Build output (publish the installer under GitHub Releases instead)
+build/
+dist/
+installer/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

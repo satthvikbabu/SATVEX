@@ -1,3 +1,0 @@
-This file is retained for compatibility with older SATVEX project folders.
-For current installation instructions, read INSTALL.txt and README.txt.
-Use SATVEX_Setup.bat for first-time setup, then Launch_SATVEX.bat to run the application.

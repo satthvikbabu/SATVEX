@@ -1,31 +1,34 @@
+import logging
 from datetime import datetime
+
 from features.reminders import get_reminders, complete_reminder
 
-def show_notification(title, message):
+log = logging.getLogger("satvex.notifications")
+
+
+def show_desktop_notification(title, message):
+    """Windows toast via plyer. Returns False if unavailable (caller shows an in-app alert)."""
     try:
         from plyer import notification
-        notification.notify(title=title, message=message, app_name="SATVEX", timeout=10)
+        notification.notify(title=title, message=message[:250], app_name="SATVEX", timeout=10)
+        return True
     except Exception as exc:
-        print("Desktop notification unavailable:", exc)
-        try:
-            import tkinter as tk
-            from tkinter import messagebox
-            root=tk.Tk(); root.withdraw()
-            messagebox.showinfo(title, message)
-            root.destroy()
-        except Exception:
-            print(title + ": " + message)
+        log.warning("Desktop notification unavailable: %s", exc)
+        return False
 
-def check_reminders():
-    now=datetime.now()
-    for item in get_reminders():
-        rid,title,when,done=item
-        if done: continue
-        try:
-            due=datetime.strptime(when,"%Y-%m-%d %H:%M")
-        except (ValueError,TypeError):
+
+def due_reminders(now=None):
+    """Return reminders that are due and mark them completed (so they alert only once)."""
+    now = now or datetime.now()
+    due = []
+    for rid, title, when, done in get_reminders():
+        if done:
             continue
-        if due <= now:
-            # Mark first to avoid repeated alerts if notification raises an error.
+        try:
+            when_dt = datetime.strptime(when, "%Y-%m-%d %H:%M")
+        except (ValueError, TypeError):
+            continue
+        if when_dt <= now:
             complete_reminder(rid)
-            show_notification("SATVEX Reminder", f"It's time for: {title}")
+            due.append((rid, title, when))
+    return due

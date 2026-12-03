@@ -1,9 +1,15 @@
-ollama
-plyer
-pyttsx3
-SpeechRecognition
-pypdf
-python-docx
-openpyxl
-pandas
-matplotlib
+# Core (installed by SATVEX_Setup.bat)
+ollama>=0.4
+plyer>=2.1
+pyttsx3>=2.90
+pywin32>=306; sys_platform == "win32"
+SpeechRecognition>=3.10
+pypdf>=4.0
+python-docx>=1.1
+openpyxl>=3.1
+
+# Optional - installed by Install_Voice_Input.bat
+#   PyAudio          microphone access (required for voice input)
+#   faster-whisper   offline, private speech recognition
+# Optional - installed by Install_Image_Generation.bat
+#   torch (CPU build), diffusers, transformers, accelerate, safetensors, pillow

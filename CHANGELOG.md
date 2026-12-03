@@ -1,0 +1,64 @@
+# Changelog
+
+## 5.1 - Image generation + Windows app
+- **Windows installer** (`SATVEX_Setup_5.1.exe`, built with `build_app.bat`): Start menu/desktop shortcuts,
+  optional start-with-Windows, uninstaller, per-user install without admin rights. The installed app keeps
+  data in %LOCALAPPDATA%\SATVEX\data. Image generation is bundled. `--selftest` checks a build.
+- New **Image Studio**: local text-to-image with Stable Diffusion Turbo on the CPU (no GPU needed),
+  offline after a one-time ~2.6 GB model download. Styles, sizes, quality steps, seeds, progress bar,
+  Stop, "Improve prompt with AI", variations, save as PNG/JPG, copy to clipboard, gallery with delete.
+- Chat command: `draw ...`, `generate an image of ...`, `/image ...` - the image appears inline in the chat.
+- Optional installer `Install_Image_Generation.bat` (PyTorch CPU + Diffusers). Without it SATVEX
+  explains how to install and everything else works as before.
+- Database migration 3 adds the images gallery table. Esc now also stops image generation.
+
+## 5.0 — Stability, voice and workspace upgrade
+
+### Bug fixes
+- **Voice input never reached the chat box** (and Study/Coding/Data/File assistants crashed):
+  `Text.insert(0, ...)` is invalid for multi-line Text widgets — now `"1.0"`.
+- **Chat could delete tasks/notes by accident**: an empty title matched every row
+  (`LIKE '%%'`), and questions such as "how do I delete a file?" could be classified as
+  commands. Searches now ignore empty titles, use literal matching, commands are only
+  recognised when phrased as commands, and **all deletes from chat ask for confirmation**.
+- File Assistant joined PDF/DOCX pages with a literal `\n` (backslash-n) — fixed.
+- Replies were saved to the wrong conversation if you switched chats while streaming — each
+  request now remembers its own conversation.
+- Speech-output errors were injected into the AI queue and could end the next reply early;
+  overlapping speech threads crashed pyttsx3. Speech now runs on one dedicated thread with a queue
+  and can be stopped.
+- Long documents silently overflowed Ollama's default context and pushed out the system prompt —
+  context size is now 8192 (configurable).
+- Microphone was hard-coded to device index 1 — now uses the system default or the one you pick.
+- PyAudio was never installed by setup — setup now installs it.
+- An empty "New chat" was created on every launch/visit — conversations are created on the first message
+  and leftover empty ones are cleaned up.
+- Only the chat page could scroll — every page (and the sidebar) now scrolls with the mouse wheel.
+- Reminders from chat couldn't resolve "tomorrow" (the model didn't know today's date) and past/invalid
+  times raised raw errors — natural-language times are parsed locally and validated.
+- "Remember ..." was checked after a model call and caught questions like "remember when..." — fixed.
+- Start-with-Windows wrote a broken command for the .exe build — fixed (and uses pythonw for source runs).
+- Reminder fallback created a second Tk root — replaced by an in-app reminder popup with Snooze.
+- Big CSV/XLSX files were fully loaded before trimming — files are streamed.
+- Database connections were never closed (file locks on Windows) — fixed with a closing context manager.
+- Calendar events couldn't be deleted — fixed.
+- Inconsistent button labels ("Speak" vs "Mic", "Send ↑" vs "Send") — fixed.
+- `build_exe.bat` copied a launcher that cannot work inside the build — fixed.
+
+### New features
+- Markdown rendering of replies (headings, lists, bold, inline code, code blocks).
+- Stop (Esc), Regenerate, Copy and Read-aloud for replies; Ollama status indicator.
+- Files attached to conversations (PDF, DOCX, TXT, MD, CSV, XLSX, PY, JSON) with follow-up questions.
+- Data Analyst computes exact statistics over the whole file.
+- Offline speech recognition with faster-whisper (optional), microphone picker, speech rate.
+- Natural-language dates everywhere: "tomorrow 9am", "friday at 5pm", "in 20 minutes".
+- Task editing, filters, deadlines quick-pick, overdue highlighting; note editing, live search, "Ask AI".
+- Reminder popup with Snooze 10 min / 1 hour.
+- Dashboard "Today" agenda, calendar grouped by day, smarter planner with breaks, analytics bars.
+- Settings: model picker, context size, temperature, voice options, auto daily backups.
+- Keyboard shortcuts, high-DPI support, window sized to fit the screen.
+- Logging to `data\satvex.log`, error dialogs instead of silent failures.
+
+### Internal
+- `main.py` split into `ui/` modules; schema migrations via `PRAGMA user_version`;
+  unused pandas/matplotlib dependencies removed; unit tests added (`Run_Tests.bat`).
