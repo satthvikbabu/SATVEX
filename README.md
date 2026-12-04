@@ -5,14 +5,14 @@
 # SATVEX
 
 **Your work. Your intelligence.**
-An offline, privacy-first AI productivity assistant for Windows: chat, tasks, notes, reminders, documents, voice and image generation, all running on your own computer.
+An offline, privacy-first AI productivity assistant for Windows: an agent that plans your work, chat over your own documents, a lecture recorder, study cards, voice and image generation, all running on your own computer.
 
-![Version](https://img.shields.io/badge/version-5.1-315efb)
+![Version](https://img.shields.io/badge/version-6.0-315efb)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)
 ![AI](https://img.shields.io/badge/AI-Ollama%20%C2%B7%20Qwen3%204B-black)
 ![Images](https://img.shields.io/badge/images-Stable%20Diffusion%20Turbo-8A2BE2)
-![Tests](https://img.shields.io/badge/tests-27%20passing-238636)
+![Tests](https://img.shields.io/badge/tests-44%20passing-238636)
 
 </div>
 
@@ -28,6 +28,15 @@ single SQLite file on your PC. No account, no subscription, no GPU required.
 
 | Area | What you get |
 |---|---|
+| 🤖 **Agent mode** | "Plan my exam week" → proposed tasks, calendar blocks and reminders that you review and approve with one click (`/plan ...` in chat) |
+| 📚 **My Documents** | Index folders of PDFs, Word and text files, ask questions across all of them, and get answers with file and page sources (keyword + meaning-based search) |
+| 🎙️ **Lecture & meeting recorder** | Record, transcribe offline with Whisper, get Markdown notes and turn action items into tasks |
+| 🖼️ **Screenshot understanding** | Paste a screenshot (Ctrl+V) or a photo and ask "what's this error?". Read locally by a vision model |
+| ⚡ **Quick Ask + tray** | **Ctrl+Shift+Space** from any app opens a quick-ask box; SATVEX lives in the system tray so reminders always fire |
+| ☀️ **Daily briefing** | Every morning: schedule, priorities, habits, cards due and a suggested time-blocked plan |
+| 🗂️ **Study Cards** | AI-made flashcards from any topic, notes or file, with spaced repetition (SM-2) |
+| 🔥 **Habits & recurring reminders** | Daily habit streaks; reminders every day, weekday, week or month |
+| 🧠 **Fast / Smart models** | Switch each chat between Qwen3 4B (fast) and Qwen3 8B (smarter) |
 | 💬 **AI Chat** | Streaming replies with Markdown, code blocks, Stop / Regenerate / Copy / Read aloud, searchable chat history, export to Markdown |
 | ✅ **Natural-language commands** | `add task finish report by friday high priority` · `remind me to call mom tomorrow at 6pm` · `remember that I prefer Python examples`. Deletes always ask for confirmation |
 | 🗂️ **Workspace** | Dashboard, Tasks (priorities, deadlines, filters), Notes (live search, "Ask AI"), Reminders with desktop alerts and snooze, Calendar, Daily Planner with time blocks, Analytics |
@@ -40,11 +49,14 @@ single SQLite file on your PC. No account, no subscription, no GPU required.
 ## Quick start
 
 ### Option A: install the app (recommended)
-1. Install [Ollama](https://ollama.com) and download the model:
+1. Install [Ollama](https://ollama.com) and download the models:
    ```powershell
-   ollama pull qwen3:4b-instruct
+   ollama pull qwen3:4b-instruct     # required: chat (2.5 GB)
+   ollama pull nomic-embed-text      # optional: document search by meaning (274 MB)
+   ollama pull qwen2.5vl:3b          # optional: screenshots and photos (3.2 GB)
+   ollama pull qwen3:8b              # optional: Smart mode (5.2 GB)
    ```
-2. Run `SATVEX_Setup_5.1.exe` from the [Releases](../../releases) page. No admin rights are needed.
+2. Run `SATVEX_Setup_6.0.exe` from the [Releases](../../releases) page. No admin rights are needed.
 3. Open **SATVEX** from the Start menu or desktop.
 
 ### Option B: run from source
@@ -65,12 +77,13 @@ Optional extras:
 | | Minimum | Recommended |
 |---|---|---|
 | OS | Windows 10 (64-bit) | Windows 11 |
-| RAM | 8 GB | 16 GB (chat + image generation together) |
-| Disk | 4 GB | 10 GB with image generation |
+| RAM | 8 GB | 16 GB (Smart mode, vision or image generation) |
+| Disk | 4 GB | 20 GB with all optional models |
 | GPU | Not required | Not required |
 | Python (source only) | 3.10 | 3.12 / 3.13 |
 
 Measured on an Intel i7-13620H laptop (CPU only): first chat token ≈ 3.5 s, ~16 tokens/s.
+Agent plan ≈ 30-50 s · screenshot question ≈ 45 s · 5 flashcards ≈ 15 s · indexing ≈ 1-2 s per file.
 512×512 image: 8 s (1 step), 12 s (2 steps), 17 s (4 steps).
 
 ## How it works
@@ -95,9 +108,10 @@ Measured on an Intel i7-13620H laptop (CPU only): first chat token ≈ 3.5 s, ~1
 SATVEX/
 ├── main.py              app window, sidebar, event pump, reminders, self-test
 ├── database.py          data location, connections, migrations, backups
-├── ai/                  assistant (Ollama), commands, context, natural-language time parser
-├── features/            tasks, notes, reminders, events, memory, chats, files, voice, image generation, settings
-├── ui/                  chat, pages, tools, settings, Image Studio, theme, widgets
+├── ai/                  assistant (Ollama), agent planner, commands, context, natural-language time parser
+├── features/            tasks, notes, reminders, events, habits, memory, chats, files, document library,
+│                        recorder, study cards, voice, image generation, tray icon, settings
+├── ui/                  chat, pages, agent/documents/recorder/study/habits, tools, settings, Image Studio
 ├── tests/               unit tests (python -m unittest discover -s tests -v)
 ├── assets/              icons and logo
 ├── satvex.spec          PyInstaller recipe for SATVEX.exe
@@ -110,6 +124,8 @@ SATVEX/
 | Keys | Action |
 |---|---|
 | `Enter` / `Shift+Enter` | Send / new line |
+| `Ctrl+Shift+Space` | Quick Ask from any program |
+| `Ctrl+V` (in chat) | Paste a screenshot to ask about it |
 | `Ctrl+N` | New chat |
 | `Ctrl+K` | Search conversations |
 | `Ctrl+M` | Talk (microphone) |
@@ -130,7 +146,7 @@ Uninstalling SATVEX keeps your data. Back up anytime from **Settings & Backup**.
 ```powershell
 .\Run_Tests.bat                      # run all unit tests
 .\Launch_SATVEX_Debug.bat            # run with a console to see errors
-.\build_app.bat                      # build dist\SATVEX\SATVEX.exe and installer\SATVEX_Setup_5.1.exe
+.\build_app.bat                      # build dist\SATVEX\SATVEX.exe and installer\SATVEX_Setup_6.0.exe
 dist\SATVEX\SATVEX.exe --selftest    # verify a build (results in data\selftest.txt)
 ```
 Building the installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
@@ -143,16 +159,17 @@ file line by line, with beginner lessons on Python, SQL, Tkinter and threads and
 | Problem | Fix |
 |---|---|
 | "Ollama is not running" | Start the Ollama app (system tray) |
-| "Model not installed" | `ollama pull qwen3:4b-instruct` |
+| "Model not installed" | `ollama pull <model name shown in the message>` |
+| Ctrl+Shift+Space does nothing | Another program uses it; check Settings → Background, then restart SATVEX |
 | Mic button reports PyAudio missing | Run `Install_Voice_Input.bat` |
 | Image Studio asks to install | Run `Install_Image_Generation.bat` (source) or use the installer build |
 | Anything else | See `data\satvex.log` or run `Launch_SATVEX_Debug.bat` |
 
 ## Roadmap
-- [ ] Agent mode: turn "plan my exam week" into tasks, reminders and calendar blocks
-- [ ] Meeting and lecture notes: record, transcribe offline, summarise into tasks
-- [ ] System-tray icon and global quick-ask hotkey
-- [ ] Recurring reminders
+- [x] Agent mode, My Documents, recorder, tray + Quick Ask, vision, study cards, habits (6.0)
+- [ ] Agent that can also edit and reschedule existing items
+- [ ] Phone access over the local network
+- [ ] Calendar import/export (.ics)
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 

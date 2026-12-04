@@ -94,3 +94,17 @@ def search_conversations(query, limit=100):
                OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id
                           AND instr(lower(m.content), lower(?)) > 0)
             ORDER BY c.updated_at DESC LIMIT ?""", (query, query, limit))]
+
+
+def get_mode(conversation_id):
+    """'fast' or 'smart' (the chat model chosen for this conversation)."""
+    if conversation_id is None:
+        return "fast"
+    with get_connection() as c:
+        r = c.execute("SELECT mode FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    return (r["mode"] if r and r["mode"] else "fast")
+
+
+def set_mode(conversation_id, mode):
+    with get_connection() as c:
+        c.execute("UPDATE conversations SET mode=? WHERE id=?", ("smart" if mode == "smart" else "fast", conversation_id))

@@ -1,7 +1,8 @@
 import logging
 from datetime import datetime
 
-from features.reminders import get_reminders, complete_reminder
+from features.reminders import (complete_reminder, get_repeats, get_reminders, next_occurrence,
+                                reschedule_reminder)
 
 log = logging.getLogger("satvex.notifications")
 
@@ -21,6 +22,7 @@ def due_reminders(now=None):
     """Return reminders that are due and mark them completed (so they alert only once)."""
     now = now or datetime.now()
     due = []
+    repeats = get_repeats()
     for rid, title, when, done in get_reminders():
         if done:
             continue
@@ -29,6 +31,10 @@ def due_reminders(now=None):
         except (ValueError, TypeError):
             continue
         if when_dt <= now:
-            complete_reminder(rid)
+            nxt = next_occurrence(when_dt, repeats.get(rid, ""), now)
+            if nxt:  # repeating: move to the next time instead of completing
+                reschedule_reminder(rid, nxt.strftime("%Y-%m-%d %H:%M"))
+            else:
+                complete_reminder(rid)
             due.append((rid, title, when))
     return due

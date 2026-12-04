@@ -5,7 +5,7 @@ asks the user before calling :func:`perform_confirmed`.
 """
 from datetime import datetime
 
-from features.memory import save_memory, get_memories
+from features.memory import delete_memory, get_memories, save_memory
 from features.notes import add_note, get_notes, find_note_by_title, delete_note
 from features.reminders import (add_reminder, get_reminders, find_reminder_by_title, complete_reminder,
                                 delete_reminder, validate_time)
@@ -26,8 +26,20 @@ def execute(cmd, now=None):
     title = (cmd.get("title") or "").strip()
 
     if action == "REMEMBER":
-        save_memory(cmd.get("content", ""))
-        return _done("Got it - I'll remember that in future SATVEX sessions. You can review it under **AI Memory**.")
+        content = cmd.get("content", "")
+        if content.startswith("The user's name is "):  # keep only one name
+            for mid, old, _cat, _created in get_memories("The user's name is"):
+                if old != content:
+                    delete_memory(mid)
+        save_memory(content)
+        return _done(cmd.get("reply") or
+                     "Got it - I'll remember that in future SATVEX sessions. You can review it under **AI Memory**.")
+    if action == "NAME_QUERY":
+        names = [r[1] for r in get_memories("The user's name is")]
+        if names:
+            name = names[0].replace("The user's name is ", "").rstrip(".")
+            return _done(f"Your name is **{name}**. 🙂")
+        return _done("I don't know your name yet. Tell me *my name is ...* and I'll remember it.")
     if action == "GET_MEMORIES":
         rows = get_memories()
         if not rows:

@@ -9,7 +9,7 @@ from features.chat_history import make_title, new_conversation
 from features.events import add_event, delete_event, get_events
 from features.memory import delete_memory, get_memories, save_memory
 from features.notes import add_note, delete_note, get_note, get_notes, update_note
-from features.reminders import add_reminder, complete_reminder, delete_reminder, get_reminders
+from features.reminders import REPEATS, add_reminder, complete_reminder, delete_reminder, get_reminders, get_repeats
 from features.tasks import (add_task, complete_task, completed_since, delete_task, get_task, get_tasks,
                             reopen_task, update_task)
 from ui.theme import (ACCENT, BG, BLUE, CARD, DIM, DONE, ERR, FONT, GREEN, GREY, MUTED, RED, SIDE,
@@ -85,7 +85,25 @@ class PagesMixin:
         button(actions, "+ Task", lambda: self.open_task()).pack(side="left", padx=(0, 6))
         button(actions, "+ Note", lambda: self.open_note(), GREY).pack(side="left", padx=(0, 6))
         button(actions, "+ Reminder", lambda: self.open_reminder(), GREY).pack(side="left", padx=(0, 6))
-        button(actions, "Plan my day with AI", self.plan_with_ai, GREEN).pack(side="left")
+        button(actions, "Plan my day with AI", self.plan_with_ai, GREEN).pack(side="left", padx=(0, 6))
+        button(actions, "☀ Daily briefing", self.run_briefing, SLATE).pack(side="left", padx=(0, 6))
+        button(actions, "🤖 Agent", self.show_agent, SLATE).pack(side="left")
+
+        from features import habits, study
+        hs = habits.get_habits()
+        due_cards = sum(d[2] or 0 for d in study.decks())
+        if hs or due_cards:
+            strip = tk.Frame(self.body, bg=BG)
+            strip.pack(anchor="w", padx=36, pady=(6, 0))
+            if hs:
+                left = sum(1 for h in hs if not h["done_today"])
+                best = max(h["streak"] for h in hs)
+                tk.Button(strip, text=f"Habits: {len(hs) - left}/{len(hs)} done today  ·  best streak 🔥 {best}",
+                          command=self.show_habits, fg=WARN if left else DONE, bg=CARD, relief="flat", bd=0, padx=10,
+                          pady=6, cursor="hand2", font=(FONT, 9)).pack(side="left", padx=(0, 8))
+            if due_cards:
+                tk.Button(strip, text=f"🗂 {due_cards} flashcard(s) due", command=self.show_study, fg=ACCENT, bg=CARD,
+                          relief="flat", bd=0, padx=10, pady=6, cursor="hand2", font=(FONT, 9)).pack(side="left")
 
         self.section("Today")
         agenda = self._agenda_items()
@@ -342,11 +360,14 @@ class PagesMixin:
         self.section("Upcoming")
         if not pending:
             self.empty("No upcoming reminders. Tip: type 'remind me to stretch in 30 minutes' in chat.")
+        repeats = get_repeats()
         for rid, title, when, _d in pending:
             row = tk.Frame(self.body, bg=CARD)
             row.pack(fill="x", padx=36, pady=3)
             tk.Label(row, text=when, font=(FONT, 10, "bold"), fg=ERR if when <= now else ACCENT, bg=CARD,
                      width=17, anchor="w").pack(side="left", padx=(12, 4), pady=11)
+            if repeats.get(rid):
+                tk.Label(row, text="🔁 " + REPEATS[repeats[rid]].lower(), font=(FONT, 8), fg=MUTED, bg=CARD).pack(side="left", padx=(0, 6))
             tk.Label(row, text=title, font=(FONT, 10), fg=WHITE, bg=CARD, anchor="w", wraplength=480,
                      justify="left").pack(side="left", fill="x", expand=True)
             button(row, "Delete", lambda x=rid, t=title: self.delete_reminder_confirm(x, t), RED, small=True).pack(side="right", padx=(4, 10))
@@ -394,7 +415,7 @@ class PagesMixin:
         return when
 
     def open_reminder(self):
-        w = self.dialog("Add Reminder", 470, 330)
+        w = self.dialog("Add Reminder", 470, 390)
         self.form_label(w, "Remind me to...")
         title = entry(w)
         title.pack(fill="x", padx=24)
@@ -402,6 +423,10 @@ class PagesMixin:
         start = (datetime.now() + timedelta(hours=1)).replace(second=0, microsecond=0)
         start = start.replace(minute=(start.minute // 5) * 5)
         when = self._datetime_field(w, start.strftime("%Y-%m-%d %H:%M"))
+        self.form_label(w, "Repeat")
+        repeat = ttk.Combobox(w, values=list(REPEATS.values()), state="readonly", width=20)
+        repeat.set(REPEATS[""])
+        repeat.pack(anchor="w", padx=24)
 
         def save(_event=None):
             name = title.get().strip()
@@ -413,7 +438,8 @@ class PagesMixin:
                 messagebox.showwarning("SATVEX", "I couldn't understand that time. Use YYYY-MM-DD HH:MM.", parent=w)
                 return
             try:
-                add_reminder(name, dt.strftime("%Y-%m-%d %H:%M"))
+                add_reminder(name, dt.strftime("%Y-%m-%d %H:%M"),
+                             next((k for k, v in REPEATS.items() if v == repeat.get()), ""))
             except ValueError as exc:
                 messagebox.showwarning("SATVEX", str(exc), parent=w)
                 return

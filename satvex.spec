@@ -4,14 +4,15 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
                                                  VarFileInfo, VarStruct, VSVersionInfo)
 
-APP_VERSION = (5, 1, 0, 0)
+APP_VERSION = (6, 0, 0, 0)
 
 datas = [("assets", "assets")]
 binaries = []
 hiddenimports = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "pythoncom", "pywintypes", "win32clipboard",
-                 "plyer.platforms.win.notification", "PIL.ImageTk", "pyaudio"]
+                 "plyer.platforms.win.notification", "PIL.ImageTk", "PIL.ImageGrab", "pyaudio",
+                 "win32gui", "win32api", "win32con"]
 
-OPTIONAL = ("faster_whisper", "ctranslate2")  # offline speech: bundled only if installed
+OPTIONAL = ("faster_whisper", "ctranslate2", "onnxruntime", "av")  # offline speech: bundled only if installed
 for package in ("ollama", "pyttsx3", "comtypes", "speech_recognition", "diffusers", "transformers", "tokenizers",
                 "safetensors", "huggingface_hub", "accelerate", "kernels") + OPTIONAL:
     try:

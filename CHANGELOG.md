@@ -1,5 +1,24 @@
 # Changelog
 
+## 6.0 - Agent, documents, recorder and more
+- **Agent mode**: describe a goal ("plan my exam week") and SATVEX proposes tasks, calendar blocks and reminders.
+  You tick what you want before anything is created. Page *Agent*, or `/plan ...` in chat.
+- **My Documents**: index folders of PDF/Word/text files and ask questions across all of them. Answers cite the
+  file and page. Keyword (BM25) + meaning-based search with `nomic-embed-text`. `📚 Docs` button in chat.
+- **Meeting & lecture recorder**: record the mic, transcribe offline with Whisper, get Markdown notes and
+  turn action items into tasks.
+- **Natural memory**: "my name is ...", "I study ...", "what's my name?" work, and the model no longer
+  pretends to remember things it hasn't saved.
+- **System tray + Quick Ask**: closing the window keeps SATVEX running (reminders keep working);
+  **Ctrl+Shift+Space** opens a Quick Ask box from any program.
+- **Screenshot / photo understanding**: paste a screenshot (Ctrl+V) or attach an image; read by `qwen2.5vl:3b`.
+- **Study Cards**: AI-generated flashcards from a topic, notes or a file, reviewed with SM-2 spaced repetition.
+- **Recurring reminders** (daily / weekdays / weekly / monthly) and a **Habits** page with streaks.
+- **Fast / Smart model switch** per chat (Qwen3 4B or Qwen3 8B).
+- **Daily briefing**: schedule, priorities, habits, flashcards and a suggested plan. Automatic on the first
+  start of the day, from the Dashboard, the tray menu, or by saying "good morning".
+- Database migration 4. 17 new tests (44 in total). Self-test checks the new models and modules.
+
 ## 5.1 - Image generation + Windows app
 - **Windows installer** (`SATVEX_Setup_5.1.exe`, built with `build_app.bat`): Start menu/desktop shortcuts,
   optional start-with-Windows, uninstaller, per-user install without admin rights. The installed app keeps

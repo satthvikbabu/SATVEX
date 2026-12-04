@@ -18,7 +18,10 @@ CHAT_SYSTEM = (
     "scheduled something: the SATVEX app performs those actions itself and confirms them. "
     "If you are unsure, say so and suggest the next useful step. "
     "For programming help, explain in beginner-friendly steps when appropriate. "
-    "Avoid generic motivational filler and do not invent personal facts."
+    "Avoid generic motivational filler and do not invent personal facts. "
+    "You cannot store memories yourself: you only know the facts listed under 'Things the user asked you to "
+    "remember'. If asked to remember something, explain that SATVEX saves it when the user writes "
+    "'remember that ...' or 'my name is ...'. Never pretend to remember anything else."
 )
 
 COMMAND_SYSTEM = """You classify productivity commands for the SATVEX app. Return ONLY valid JSON.
@@ -35,14 +38,14 @@ Only use a DELETE/COMPLETE action when the user clearly names the item. If unsur
 
 ACTIONS = {"ADD_TASK", "GET_TASKS", "COMPLETE_TASK", "DELETE_TASK", "ADD_NOTE", "GET_NOTES", "FIND_NOTE",
            "DELETE_NOTE", "ADD_REMINDER", "GET_REMINDERS", "COMPLETE_REMINDER", "DELETE_REMINDER",
-           "REMEMBER", "GET_MEMORIES", "IMAGE", "CHAT"}
+           "REMEMBER", "GET_MEMORIES", "IMAGE", "CHAT", "NAME_QUERY", "AGENT", "DOCS", "BRIEFING"}
 NEEDS_TITLE = {"ADD_TASK", "COMPLETE_TASK", "DELETE_TASK", "FIND_NOTE", "DELETE_NOTE",
                "COMPLETE_REMINDER", "DELETE_REMINDER"}
 
 _QUESTION_START = re.compile(r"^(?:how|what|why|when|where|which|who|can you explain|explain|is|are|does|do|should|could|would)\b")
 _COMMAND_START = re.compile(r"^(?:please\s+|pls\s+|can you\s+|could you\s+|kindly\s+)?"
                             r"(?:add|create|make|new|save|delete|remove|erase|complete|finish|mark|tick|check off|"
-                            r"remind|set|schedule|show|list|view|get|find|open|search)\b")
+                            r"remind|set|schedule|show|list|view|get|find|open|search|put)\b")
 _COMMAND_NOUN = re.compile(r"\b(?:task|tasks|todo|to-do|note|notes|reminder|reminders|remind)\b")
 
 
@@ -52,8 +55,18 @@ def _client():
     return ollama
 
 
-def model_name():
+def model_name(mode="fast"):
+    """The chat model for a mode: "fast" (the default model) or "smart" (bigger and slower)."""
+    if mode == "smart":
+        return (get_setting("smart_model") or "qwen3:8b").strip()
     return (get_setting("model") or "qwen3:4b-instruct").strip()
+
+
+def is_model_installed(model):
+    try:
+        return _model_installed(model, list_models())
+    except Exception:
+        return False
 
 
 def _options(temperature=None):
@@ -131,6 +144,33 @@ def fast_command(message, now=None):
     text = " ".join(message.strip().split())
     low = text.lower().rstrip("?.! ")
 
+    # natural memory: "my name is ...", "call me ...", "i study ...", "can you remember my name?"
+    m = re.match(r"^(?:(?:hi|hello|hey)[,!]?\s+)?(?:my name is|my name's|call me|i am called|i'm called)\s+"
+                 r"([A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3}?)(?:\s+and\b.*|\s*[,.!].*)?$", text, re.I)
+    if m and not text.endswith("?"):
+        name = " ".join(w[:1].upper() + w[1:] for w in m.group(1).split()).rstrip(".'-")
+        return {"action": "REMEMBER", "content": f"The user's name is {name}.",
+                "reply": f"Nice to meet you, **{name}**! I'll remember your name in future SATVEX sessions."}
+    if re.fullmatch(r"(?:(?:can|could|will|do|did) you (?:remember|know|recall) my name|what(?:'s| is) my name|"
+                    r"who am i|do you know who i am)", low):
+        return {"action": "NAME_QUERY"}
+    if (re.match(r"^(?:i study|i'm studying|i am studying|i live in|i work (?:as|at)|i prefer|my (?:birthday|college|"
+                 r"university|school|job|goal|major|branch|favou?rite \w+) is)\b.+", text, re.I)
+            and not text.endswith("?") and len(text) <= 160):
+        return {"action": "REMEMBER", "content": text.rstrip(".!"),
+                "reply": "Got it - I'll remember that. You can review it under **AI Memory**."}
+
+    # agent mode, document questions and the daily briefing
+    m = re.match(r"^(?:/plan|/agent|agent\s*:|plan and schedule|schedule my)\s*(.+)$", text, re.I)
+    if m and m.group(1).strip():
+        return {"action": "AGENT", "prompt": m.group(1).strip()}
+    m = re.match(r"^(?:/docs?|search my (?:documents|docs|files|notes) (?:for|about)|according to my "
+                 r"(?:documents|docs|files|notes),?)\s*(.+)$", text, re.I)
+    if m and m.group(1).strip():
+        return {"action": "DOCS", "prompt": m.group(1).strip()}
+    if re.fullmatch(r"(?:/briefing|(?:give me |show )?(?:my )?(?:daily |morning )?briefing|good morning(?: satvex)?)", low):
+        return {"action": "BRIEFING"}
+
     m = re.match(r"^(?:please\s+)?remember(?:\s+that|\s*:)?\s+(?!when\b|what\b|how\b|why\b|who\b|where\b|if\b|the time\b)(.+)$",
                  text, re.I)
     if m and not text.endswith("?"):
@@ -196,13 +236,13 @@ def normalize_command(cmd, now=None):
     if action not in ACTIONS:
         return {"action": "CHAT"}
     clean = {"action": action}
-    for key in ("title", "description", "priority", "deadline", "content", "reminder_time", "prompt"):
+    for key in ("title", "description", "priority", "deadline", "content", "reminder_time", "prompt", "reply"):
         value = cmd.get(key)
         if value is not None:
             clean[key] = str(value).strip()
     if action in NEEDS_TITLE and not clean.get("title"):
         return {"action": "CHAT"}
-    if action == "IMAGE" and not clean.get("prompt"):
+    if action in ("IMAGE", "AGENT", "DOCS") and not clean.get("prompt"):
         return {"action": "CHAT"}
     if action == "ADD_NOTE" and not (clean.get("content") or clean.get("title")):
         return {"action": "CHAT"}
@@ -238,7 +278,7 @@ def understand_command(message, now=None):
 
 
 # --------------------------------------------------------------------------- chat
-def build_messages(message, history=None, context=None, attachments=None, now=None):
+def build_messages(message, history=None, context=None, attachments=None, now=None, images=None):
     now = now or datetime.now()
     system = CHAT_SYSTEM + f"\nCurrent local date and time: {now:%A, %d %B %Y, %H:%M}."
     messages = [{"role": "system", "content": system}]
@@ -258,14 +298,23 @@ def build_messages(message, history=None, context=None, attachments=None, now=No
     for item in (history or [])[-12:]:
         if item.get("role") in ("user", "assistant") and item.get("content"):
             messages.append({"role": item["role"], "content": item["content"]})
-    messages.append({"role": "user", "content": message})
+    last = {"role": "user", "content": message}
+    if images:
+        last["images"] = [str(p) for p in images]  # vision models read these
+    messages.append(last)
     return messages
 
 
-def stream_ai(message, history=None, context=None, attachments=None, cancel_event=None):
-    """Yield generated text chunks from Ollama. Stops promptly when ``cancel_event`` is set."""
-    response = _client().chat(model=model_name(), stream=True, options=_options(),
-                              messages=build_messages(message, history, context, attachments))
+def stream_ai(message, history=None, context=None, attachments=None, cancel_event=None, model=None,
+              images=None, extra_system=None):
+    """Yield generated text chunks from Ollama. Stops promptly when ``cancel_event`` is set.
+
+    model: which Ollama model to use (default: the Fast model). images: picture paths for a vision model.
+    extra_system: an additional system message (e.g. passages from My Documents)."""
+    messages = build_messages(message, history, context, attachments, images=images)
+    if extra_system:
+        messages.insert(1, {"role": "system", "content": extra_system})
+    response = _client().chat(model=model or model_name(), stream=True, options=_options(), messages=messages)
     try:
         for part in response:
             if cancel_event is not None and cancel_event.is_set():

@@ -143,7 +143,37 @@ def _migration_3(conn):
         created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
 
 
-MIGRATIONS = [_migration_1, _migration_2, _migration_3]
+def _migration_4(conn):
+    """SATVEX 6: recurring reminders, habits, chat modes, document library, flashcards, recordings."""
+    if "repeat" not in _columns(conn, "reminders"):
+        conn.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT DEFAULT ''")
+    if "mode" not in _columns(conn, "conversations"):
+        conn.execute("ALTER TABLE conversations ADD COLUMN mode TEXT DEFAULT 'fast'")
+    conn.execute("""CREATE TABLE IF NOT EXISTS habits(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS habit_log(
+        habit_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY(habit_id, day),
+        FOREIGN KEY(habit_id) REFERENCES habits(id) ON DELETE CASCADE)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS doc_sources(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        modified REAL, chunks INTEGER DEFAULT 0, added_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS doc_chunks(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, page INTEGER,
+        text TEXT NOT NULL, embedding BLOB,
+        FOREIGN KEY(source_id) REFERENCES doc_sources(id) ON DELETE CASCADE)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_source ON doc_chunks(source_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS flashcards(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL, front TEXT NOT NULL, back TEXT NOT NULL,
+        ease REAL DEFAULT 2.5, interval INTEGER DEFAULT 0, reps INTEGER DEFAULT 0, due TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS recordings(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, filename TEXT NOT NULL,
+        seconds REAL DEFAULT 0, transcript TEXT DEFAULT '', summary TEXT DEFAULT '',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+
+
+MIGRATIONS = [_migration_1, _migration_2, _migration_3, _migration_4]
 
 
 def initialize_database():

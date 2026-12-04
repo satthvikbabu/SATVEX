@@ -63,8 +63,14 @@ class SettingsMixin:
                 except Exception:
                     names, msg, color = [], "Ollama is not running. Start the Ollama app.", ERR
                 # Tk must only be touched from the main thread: hand the update to the UI queue.
-                self.ui_queue.put(("call", lambda: alive(model) and (model.configure(values=names or [model.get()]),
-                                                                    status.configure(text=msg, fg=color))))
+                def apply():
+                    if alive(model):
+                        model.configure(values=names or [model.get()])
+                        status.configure(text=msg, fg=color)
+                    for key in ("smart_model", "vision_model", "embed_model"):
+                        if key in values and alive(values[key]):
+                            values[key].configure(values=names or [values[key].get()])
+                self.ui_queue.put(("call", apply))
             threading.Thread(target=run, daemon=True).start()
         button(row, "Refresh list", refresh_models, GREY, small=True).pack(side="left", padx=8)
         status.pack(fill="x", padx=16)
@@ -83,7 +89,27 @@ class SettingsMixin:
         temp.pack(side="left")
         tk.Label(row, text="lower = more focused, higher = more creative", fg=MUTED, bg=CARD, font=(FONT, 9)).pack(side="left", padx=8)
         values["temperature"] = temp
+        for key, label, hint in (("smart_model", "Smart model", "used when a chat is set to 🧠 Smart"),
+                                 ("vision_model", "Vision model", "reads screenshots and photos"),
+                                 ("embed_model", "Document search model", "meaning-based search in My Documents")):
+            row = self._settings_row(box, label)
+            combo = ttk.Combobox(row, values=[get_setting(key)], width=30)
+            combo.set(get_setting(key))
+            combo.pack(side="left")
+            tk.Label(row, text=hint, fg=MUTED, bg=CARD, font=(FONT, 9)).pack(side="left", padx=8)
+            values[key] = combo
         tk.Frame(box, bg=CARD, height=8).pack()
+
+        # ---------------------------------------------------------------- background
+        box = self._settings_card("Background & briefing", "Changes to the tray icon and hotkey apply after restarting SATVEX.")
+        for key, text in (("close_to_tray", "Closing the window keeps SATVEX running in the system tray (reminders keep working)"),
+                          ("quick_hotkey", "Ctrl+Shift+Space opens Quick Ask from any program"),
+                          ("briefing_auto", "Show my daily briefing the first time I open SATVEX each day")):
+            var = tk.IntVar(value=1 if get_setting(key) == "1" else 0)
+            tk.Checkbutton(box, text=text, variable=var, bg=CARD, fg=WHITE, selectcolor=CARD, activebackground=CARD,
+                           activeforeground=WHITE).pack(anchor="w", padx=12)
+            values[key] = var
+        tk.Frame(box, bg=CARD, height=10).pack()
 
         # ---------------------------------------------------------------- voice
         box = self._settings_card("Voice", "Speech input uses your microphone; replies can be read aloud with Windows voices.")
@@ -174,6 +200,11 @@ class SettingsMixin:
         set_setting("voice_rate", values["voice_rate"].get())
         set_setting("voice_autosend", "1" if values["voice_autosend"].get() else "0")
         set_setting("auto_backup", "1" if values["auto_backup"].get() else "0")
+        for key in ("smart_model", "vision_model", "embed_model"):
+            if values[key].get().strip():
+                set_setting(key, values[key].get().strip())
+        for key in ("close_to_tray", "quick_hotkey", "briefing_auto"):
+            set_setting(key, "1" if values[key].get() else "0")
         self.ollama_state = (None, "Checking local AI...")
         self.check_ollama_async()
         messagebox.showinfo("SATVEX", "Settings saved.", parent=self.root)

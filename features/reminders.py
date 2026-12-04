@@ -17,14 +17,57 @@ def validate_time(value, require_future=True, now=None):
     return dt.strftime(TIME_FORMAT)
 
 
-def add_reminder(title, reminder_time):
+REPEATS = {"": "Once", "daily": "Every day", "weekdays": "Weekdays (Mon-Fri)", "weekly": "Every week",
+           "monthly": "Every month"}
+
+
+def add_reminder(title, reminder_time, repeat=""):
     title = (title or "").strip()
     if not title:
         raise ValueError("A reminder needs a title.")
+    repeat = repeat if repeat in REPEATS else ""
     when = validate_time(reminder_time)
     with get_connection() as c:
-        cur = c.execute("INSERT INTO reminders(title,reminder_time) VALUES(?,?)", (title, when))
+        cur = c.execute("INSERT INTO reminders(title,reminder_time,repeat) VALUES(?,?,?)", (title, when, repeat))
         return cur.lastrowid
+
+
+def next_occurrence(when, repeat, now=None):
+    """Next time a repeating reminder fires, always after ``now``. ``when`` is a datetime."""
+    now = now or datetime.now()
+    from datetime import timedelta
+    while when <= now:
+        if repeat == "daily":
+            when += timedelta(days=1)
+        elif repeat == "weekdays":
+            when += timedelta(days=1)
+            while when.weekday() >= 5:  # skip Saturday and Sunday
+                when += timedelta(days=1)
+        elif repeat == "weekly":
+            when += timedelta(weeks=1)
+        elif repeat == "monthly":
+            year, month = (when.year + 1, 1) if when.month == 12 else (when.year, when.month + 1)
+            day = when.day
+            while True:  # 31 January -> 28/29 February
+                try:
+                    when = when.replace(year=year, month=month, day=day)
+                    break
+                except ValueError:
+                    day -= 1
+        else:
+            return None
+    return when
+
+
+def get_repeats():
+    """{reminder id: repeat rule} for reminders that repeat."""
+    with get_connection() as c:
+        return {r["id"]: r["repeat"] for r in c.execute("SELECT id, repeat FROM reminders WHERE repeat <> ''")}
+
+
+def reschedule_reminder(reminder_id, when_text):
+    with get_connection() as c:
+        c.execute("UPDATE reminders SET reminder_time=?, completed=0 WHERE id=?", (when_text, reminder_id))
 
 
 def get_reminders():

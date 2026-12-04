@@ -1,9 +1,9 @@
-; Inno Setup script for SATVEX  -  compiled by build_app.bat into installer\SATVEX_Setup_5.1.exe
+; Inno Setup script for SATVEX  -  compiled by build_app.bat into installer\SATVEX_Setup_6.0.exe
 ; Per-user install (no admin rights), Start menu + optional desktop/startup shortcuts, clean uninstall.
 ; User data lives in %LOCALAPPDATA%\SATVEX\data and is NOT removed on uninstall.
 
 #define AppName "SATVEX"
-#define AppVersion "5.1.0"
+#define AppVersion "6.0.0"
 #define AppExe "SATVEX.exe"
 
 [Setup]
@@ -18,7 +18,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=installer
-OutputBaseFilename=SATVEX_Setup_5.1
+OutputBaseFilename=SATVEX_Setup_6.0
 SetupIconFile=assets\satvex.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}

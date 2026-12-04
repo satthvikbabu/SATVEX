@@ -16,16 +16,17 @@ from ui.chat import ChatMixin
 from ui.images import ImagesMixin
 from ui.pages import PagesMixin
 from ui.settings_page import SettingsMixin
+from ui.smart_pages import SmartMixin
 from ui.theme import (ACCENT, BG, BLUE, CARD, ERR, FONT, GREEN, GREY, HOVER, MUTED, SIDE, SLATE, WHITE,
                       apply_ttk_style)
 from ui.tools import ToolsMixin
 from ui.widgets import ScrollableFrame, alive, button, entry, find_scrollable
 
 log = logging.getLogger("satvex")
-APP_VERSION = "5.1"
+APP_VERSION = "6.0"
 
 
-class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
+class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin, SmartMixin):
     def __init__(self, root):
         self.root = root
         self.ui_queue = queue.Queue()  # worker threads -> Tk main thread
@@ -48,6 +49,9 @@ class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
 
         self.init_chat()
         self.init_images()
+        self.init_smart()
+        self.tray = None
+        self.quitting = False
         self.build_sidebar()
         self.main = tk.Frame(root, bg=BG)
         self.main.pack(side="left", fill="both", expand=True)
@@ -64,6 +68,8 @@ class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
         self.check_ollama_async()
         root.after(40, self._pump)
         root.after(3000, self.check_notifications)
+        root.after(500, self.start_tray)
+        root.after(1500, self.maybe_auto_briefing)
 
     def _set_icon(self):
         try:
@@ -88,13 +94,81 @@ class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
             self.image_job["cancel"].set()
 
     def on_close(self):
+        """The window's X: hide to the tray (SATVEX keeps running for reminders and the hotkey) or quit."""
+        if self.tray is not None and get_setting("close_to_tray") == "1" and not self.quitting:
+            self.root.withdraw()
+            if not getattr(self, "_tray_hint_shown", False):
+                self._tray_hint_shown = True
+                self.tray.notify("SATVEX is still running", "Reminders keep working. Press Ctrl+Shift+Space to ask "
+                                 "anything, or right-click the tray icon to quit.")
+            return
+        self.quit_app()
+
+    def quit_app(self):
+        self.quitting = True
+        self.show_main_window()
         if self.active_request is not None and not messagebox.askyesno(
                 "Quit SATVEX", "SATVEX is still writing a reply. Quit anyway?", parent=self.root):
+            self.quitting = False
             return
+        if self.rec is not None:
+            if not messagebox.askyesno("Quit SATVEX", "A recording is in progress. Stop and save it, then quit?",
+                                       parent=self.root):
+                self.quitting = False
+                return
+            self.rec.stop()
+        if self.tray is not None:
+            self.tray.stop()
         self.speaker.stop()
         if self.image_job is not None:
             self.image_job["cancel"].set()
         self.root.destroy()
+
+    # ------------------------------------------------------------------ tray, hotkey, briefing
+    def start_tray(self):
+        if sys.platform != "win32" or not (get_setting("close_to_tray") == "1" or get_setting("quick_hotkey") == "1"):
+            return
+        from features.tray import TrayIcon
+        post = lambda fn: (lambda: self.ui_queue.put(("call", fn)))  # tray thread -> Tk thread
+        tray = TrayIcon(ASSETS_DIR / "satvex.ico", on_open=post(self.show_main_window), on_quick=post(self.quick_ask),
+                        on_briefing=post(self.run_briefing), on_quit=post(self.quit_app),
+                        hotkey=get_setting("quick_hotkey") == "1")
+        if tray.start():
+            self.tray = tray
+
+    def show_main_window(self):
+        self.root.deiconify()
+        if self.root.state() == "iconic":
+            self.root.state("normal")
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(200, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+
+    def run_briefing(self):
+        self.show_main_window()
+        if self.active_request is not None:
+            self.set_chat_status("Finish the current reply first, then ask for your briefing.")
+            return
+        self.new_chat()
+        self._insert_prompt("Good morning", send=True)
+
+    def maybe_auto_briefing(self):
+        """Once a day, on the first start, if there is something to brief about."""
+        from datetime import date
+        from features import habits
+        from features.events import get_events
+        from features.reminders import get_reminders
+        from features.settings import set_setting
+        from features.tasks import get_tasks
+        today = date.today().isoformat()
+        if get_setting("briefing_auto") != "1" or get_setting("briefing_last") == today:
+            return
+        busy = (any(not t[5] for t in get_tasks()) or any(not r[3] for r in get_reminders())
+                or any(e[2][:10] == today for e in get_events()) or habits.get_habits())
+        if busy and self.ollama_state[0] is not False:
+            set_setting("briefing_last", today)
+            self.run_briefing()
 
     # ------------------------------------------------------------------ worker -> UI events
     def _pump(self):
@@ -147,10 +221,14 @@ class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
         groups = [
             ("WORKSPACE", [("Dashboard", "dashboard", self.show_dashboard), ("Tasks", "tasks", self.show_tasks),
                            ("Daily Planner", "planner", self.show_planner), ("Calendar", "calendar", self.show_calendar),
-                           ("Reminders", "reminders", self.show_reminders), ("Analytics", "analytics", self.show_analytics)]),
-            ("KNOWLEDGE", [("Notes", "notes", self.show_notes), ("AI Memory", "memory", self.show_memory),
+                           ("Reminders", "reminders", self.show_reminders), ("Habits", "habits", self.show_habits),
+                           ("Analytics", "analytics", self.show_analytics)]),
+            ("KNOWLEDGE", [("Notes", "notes", self.show_notes), ("My Documents", "library", self.show_library),
+                           ("Study Cards", "study cards", self.show_study), ("AI Memory", "memory", self.show_memory),
                            ("File Assistant", "file assistant", self.show_file_assistant)]),
-            ("AI TOOLS", [("AI Chat", "chat", self.show_ai), ("Study Assistant", "study", self.show_study_assistant),
+            ("AI TOOLS", [("AI Chat", "chat", self.show_ai), ("Agent", "agent", self.show_agent),
+                          ("Recorder", "recorder", self.show_recorder),
+                          ("Study Assistant", "study", self.show_study_assistant),
                           ("Coding Assistant", "coding", self.show_coding_assistant),
                           ("Data Analyst", "data analyst", self.show_data_analyst),
                           ("Image Studio", "images", self.show_image_studio),
@@ -310,7 +388,8 @@ class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin):
     def refresh_current_page(self):
         pages = {"dashboard": self.show_dashboard, "tasks": self.show_tasks, "notes": self.show_notes,
                  "reminders": self.show_reminders, "calendar": self.show_calendar, "analytics": self.show_analytics,
-                 "planner": self.show_planner, "memory": self.show_memory, "images": self.show_image_studio}
+                 "planner": self.show_planner, "memory": self.show_memory, "images": self.show_image_studio,
+                 "habits": self.show_habits, "library": self.show_library}
         fn = pages.get(self.current_page)
         if fn:
             fn()
@@ -441,7 +520,9 @@ def selftest(with_image=False):
     check("database", lambda: (initialize_database(), str(database.DATABASE_PATH))[1])
     check("assets", lambda: ", ".join(p.name for p in ASSETS_DIR.iterdir()))
     for module in ("ollama", "pyttsx3", "pyttsx3.drivers.sapi5", "speech_recognition", "pyaudio", "pypdf", "docx",
-                   "openpyxl", "plyer.platforms.win.notification", "PIL.ImageTk", "win32clipboard", "pythoncom"):
+                   "openpyxl", "plyer.platforms.win.notification", "PIL.ImageTk", "PIL.ImageGrab", "win32clipboard",
+                   "pythoncom", "win32gui", "faster_whisper", "ai.agent", "features.library", "features.recorder",
+                   "features.study", "features.habits", "features.tray", "ui.smart_pages"):
         check(f"import {module}", lambda m=module: (importlib.import_module(m), "")[1])
 
     def tk_check():
@@ -465,6 +546,10 @@ def selftest(with_image=False):
             rec = imagegen.generate("a red apple on a wooden table", quality="Fast (1 step)", seed=1)
             return f"{rec['path'].name} in {rec['seconds']:.1f}s"
         check("generate image", gen)
+    for label, model in (("smart model", get_setting("smart_model")), ("vision model", get_setting("vision_model")),
+                         ("document search model", get_setting("embed_model"))):
+        check(label, lambda m=model: f"{m} installed" if assistant.is_model_installed(m) else
+              (_ for _ in ()).throw(RuntimeError(f"{m} not installed (ollama pull {m})")))
     from features import voice
     check("microphones", lambda: f"{len(voice.list_input_devices())} input device(s)")
 

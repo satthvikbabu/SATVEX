@@ -16,6 +16,13 @@ DEFAULTS = {
     "img_size": "Square 512",
     "img_quality": "Balanced (2 steps)",
     "img_last_prompt": "",
+    "smart_model": "qwen3:8b",            # "Smart" chat mode (slower, better reasoning)
+    "vision_model": "qwen2.5vl:3b",       # reads screenshots and photos
+    "embed_model": "nomic-embed-text",    # meaning-based search in My Documents
+    "close_to_tray": "1",                 # closing the window keeps SATVEX running in the tray
+    "quick_hotkey": "1",                  # Ctrl+Shift+Space opens Quick Ask from anywhere
+    "briefing_auto": "1",                 # show the daily briefing on the first start of the day
+    "briefing_last": "",
 }
 
 

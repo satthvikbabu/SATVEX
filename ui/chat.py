@@ -11,20 +11,37 @@ from tkinter import filedialog, messagebox
 from ai import assistant
 from ai.commands import execute, perform_confirmed
 from ai.context import build_context
-from features import imagegen, voice
+from datetime import datetime
+from tkinter import ttk
+
+from ai.agent import AgentError, make_plan
+from features import imagegen, library, voice
 from features.attachments import add_attachment, delete_attachment, get_attachments
 from features.chat_history import (add_message, conversation_exists, count_messages, delete_trailing_assistant,
-                                   get_messages, get_title, make_title, new_conversation, rename_conversation)
+                                   get_messages, get_mode, get_title, make_title, new_conversation,
+                                   rename_conversation, set_mode)
 from features.files import ExtractionError, extract_document
+from features.memory import get_memories
 from features.settings import get_int, get_setting, set_setting
+from database import DATA_DIR
 from ui.theme import (BG, BLUE, BORDER, CARD, DIM, ERR, FONT, GREY, MUTED, OK, RED, USER_BORDER, USER_BUBBLE,
-                      WHITE, CARD_ALT)
+                      WHITE, CARD_ALT, GREEN)
 from ui.widgets import ScrollableFrame, alive, append_plain, button, message_text, set_markdown, set_plain
 
 log = logging.getLogger("satvex.chat")
 _request_ids = itertools.count(1)
-DEFAULT_HINT = "Enter to send  ·  Shift+Enter new line  ·  Ctrl+M talk  ·  Esc stop  ·  SATVEX can make mistakes."
-FILE_TYPES = [("Documents and data", "*.txt *.md *.pdf *.docx *.csv *.xlsx *.py *.json *.log"), ("All files", "*.*")]
+DEFAULT_HINT = ("Enter to send  ·  Shift+Enter new line  ·  Ctrl+V paste a screenshot  ·  Ctrl+M talk  ·  Esc stop  ·  "
+                "SATVEX can make mistakes.")
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+FILE_TYPES = [("Documents, data and images",
+               "*.txt *.md *.pdf *.docx *.csv *.xlsx *.py *.json *.log *.png *.jpg *.jpeg *.webp *.bmp"),
+              ("All files", "*.*")]
+UPLOAD_DIR = DATA_DIR / "uploads"
+MODES = {"fast": "⚡ Fast", "smart": "🧠 Smart"}
+BRIEFING_PROMPT = ("Write my daily briefing for today. Start with a one-line greeting{name}. Then: today's schedule "
+                   "(events and reminders with times), overdue and high-priority tasks, habits still to do today, "
+                   "flashcards due, and finally a realistic suggested plan for today in time blocks. "
+                   "Use short Markdown sections and bullets; under 220 words. Only use the data provided.")
 
 
 @dataclass
@@ -35,6 +52,10 @@ class AIRequest:
     cancel: threading.Event = field(default_factory=threading.Event)
     partial: list = field(default_factory=list)
     bubble: object = None
+    mode: str = "fast"
+    images: list = field(default_factory=list)
+    docs: bool = False
+    sources: str = ""
 
 
 class ChatMixin:
@@ -47,11 +68,15 @@ class ChatMixin:
         self.ollama_state = (None, "Checking local AI...")
         self.speaker = voice.Speaker(on_error=lambda m: self.ui_queue.put(("status", m)),
                                      rate_getter=lambda: get_int("voice_rate", 175))
+        self.pending_images = []   # screenshots/photos waiting to be sent with the next message
+        self.docs_mode = False     # answer from My Documents
+        self.new_chat_mode = "fast"
         self.reset_chat_widgets()
 
     def reset_chat_widgets(self):
         self.ai_entry = self.send_button = self.feed = self.chat_status = None
         self.mic_button = self.voice_button = self.ollama_label = self.attach_bar = self.welcome_frame = None
+        self.docs_button = None
 
     def check_ollama_async(self):
         def run():
@@ -86,6 +111,13 @@ class ChatMixin:
         button(header, "New chat", self.new_chat, BLUE).pack(side="right")
         button(header, "Export", self.export_current_chat, GREY).pack(side="right", padx=6)
         button(header, "↻ Regenerate", lambda: self.handle_ai(regenerate=True), GREY).pack(side="right")
+        mode_box = tk.Frame(header, bg=BG)
+        mode_box.pack(side="right", padx=(0, 10))
+        tk.Label(mode_box, text="Model", font=(FONT, 8), fg=MUTED, bg=BG).pack(anchor="w")
+        mode = ttk.Combobox(mode_box, values=list(MODES.values()), state="readonly", width=10)
+        mode.set(MODES[get_mode(conv) if conv else self.new_chat_mode])
+        mode.pack()
+        mode.bind("<<ComboboxSelected>>", lambda e: self._set_chat_mode(mode.get()))
 
         bottom = tk.Frame(page, bg=BG)
         bottom.pack(side="bottom", fill="x", padx=34, pady=(6, 10))
@@ -99,7 +131,11 @@ class ChatMixin:
                                 insertbackground=WHITE, relief="flat", wrap="word", bd=0, padx=14, pady=10, undo=True)
         self.ai_entry.pack(side="left", fill="both", expand=True)
         self.ai_entry.bind("<Return>", self._composer_enter)
+        self.ai_entry.bind("<Control-v>", self._paste_image)
         button(controls, "+ File", self.attach_file, GREY).pack(side="left", padx=3)
+        self.docs_button = button(controls, "", self.toggle_docs_mode, GREY)
+        self.docs_button.pack(side="left", padx=3)
+        self._update_docs_button()
         self.mic_button = button(controls, "Mic", self.start_listening, "#176b60")
         self.mic_button.pack(side="left", padx=3)
         self.voice_button = button(controls, self._voice_label(), self.toggle_voice, GREY)
@@ -126,6 +162,65 @@ class ChatMixin:
         self._update_mic_button()
         self.root.after(80, lambda: alive(self.feed) and self.feed.to_bottom())
         self.ai_entry.focus_set()
+
+    # ------------------------------------------------------------------ model mode, documents, images
+    def _set_chat_mode(self, label):
+        mode = next((k for k, v in MODES.items() if v == label), "fast")
+        if self.current_conversation_id is not None:
+            set_mode(self.current_conversation_id, mode)
+        else:
+            self.new_chat_mode = mode
+        model = assistant.model_name(mode)
+        if mode == "smart" and not assistant.is_model_installed(model):
+            self.set_chat_status(f"Smart mode needs the model {model}. Run in a terminal:  ollama pull {model}", ERR)
+        else:
+            self.set_chat_status(f"Using {model}" + ("  (smarter, about 2x slower)" if mode == "smart" else "  (fast)"))
+
+    def toggle_docs_mode(self):
+        if not self.docs_mode and library.stats()["files"] == 0:
+            if messagebox.askyesno("My Documents", "You haven't added any documents yet.\n\nOpen My Documents to add "
+                                   "a folder of PDFs, Word or text files?", parent=self.root):
+                self.show_library()
+            return
+        self.docs_mode = not self.docs_mode
+        self._update_docs_button()
+        self.set_chat_status("Answers will use your documents and show sources." if self.docs_mode
+                             else "Document answers turned off.")
+
+    def _update_docs_button(self):
+        if alive(self.docs_button):
+            self.docs_button.configure(text="📚 Docs: On" if self.docs_mode else "📚 Docs",
+                                       bg=GREEN if self.docs_mode else GREY,
+                                       activebackground=GREEN if self.docs_mode else GREY)
+
+    def _paste_image(self, _event=None):
+        """Ctrl+V: if the clipboard holds a picture (e.g. a screenshot), attach it; otherwise paste text."""
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grabclipboard()
+        except Exception:
+            img = None
+        if img is None or isinstance(img, list) and not img:
+            return None  # normal text paste
+        if isinstance(img, list):  # files copied in Explorer
+            paths = [p for p in img if str(p).lower().endswith(IMAGE_TYPES)]
+            if not paths:
+                return None
+            for p in paths:
+                self._add_pending_image(p)
+            return "break"
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        path = UPLOAD_DIR / f"paste_{datetime.now():%Y%m%d_%H%M%S}.png"
+        img.save(path)
+        self._add_pending_image(path)
+        return "break"
+
+    def _add_pending_image(self, path):
+        self.pending_images.append(str(path))
+        self._render_attachments()
+        model = get_setting("vision_model")
+        note = "" if assistant.is_model_installed(model) else f"  (needs: ollama pull {model})"
+        self.set_chat_status(f"Image attached - ask a question about it and press Enter.{note}")
 
     def _show_welcome(self):
         w = tk.Frame(self.feed.inner, bg=BG)
@@ -284,20 +379,28 @@ class ChatMixin:
             if not alive(self.ai_entry):
                 return
             msg = self.ai_entry.get("1.0", "end").strip()
+            images = list(self.pending_images)
+            if not msg and images:
+                msg = "Describe this image in detail. If it shows an error, question or problem, explain and solve it."
             if not msg:
                 return
             self.ai_entry.delete("1.0", "end")
             conv = self.current_conversation_id
             if conv is None:
                 conv = self.current_conversation_id = new_conversation(make_title(msg))
+                set_mode(conv, self.new_chat_mode)
             elif count_messages(conv) == 0 and get_title(conv) in ("New chat", ""):
                 rename_conversation(conv, make_title(msg))
-            add_message(conv, "user", msg)
-            self.chat_add("user", msg)
+            shown = "".join(f"🖼 {Path(p).name}\n" for p in images) + msg
+            add_message(conv, "user", shown)
+            self.chat_add("user", shown)
+            self.pending_images = []
+            self._render_attachments()
 
         conv = self.current_conversation_id
         history = [{"role": r, "content": c} for r, c in get_messages(conv)][:-1]
-        req = AIRequest(id=next(_request_ids), conv=conv, message=msg)
+        req = AIRequest(id=next(_request_ids), conv=conv, message=msg, mode=get_mode(conv),
+                        images=[] if regenerate else images, docs=self.docs_mode)
         self.active_request = req
         req.bubble = self.chat_add("assistant", "", streaming=True)
         self.speaker.stop()
@@ -312,23 +415,77 @@ class ChatMixin:
         def put(kind, payload=None):
             self.ui_queue.put(("ai", (req.id, kind, payload)))
         try:
+            model = assistant.model_name(req.mode)
+            if req.images:  # screenshot / photo question -> vision model
+                vision = get_setting("vision_model")
+                if not assistant.is_model_installed(vision):
+                    put("done", {"text": f"Reading images needs a vision model. Open a terminal and run:\n\n"
+                                         f"```\nollama pull {vision}\n```\n\nThen send the image again."})
+                    return
+                put("progress", "Looking at the image... (this takes 10-30 seconds on the CPU)")
+                for chunk in assistant.stream_ai(req.message, history, None, None, req.cancel, model=vision,
+                                                 images=req.images):
+                    put("chunk", chunk)
+                put("done", {"chat": True})
+                return
             cmd = assistant.understand_command(req.message)
-            if cmd.get("action") == "IMAGE":
+            action = cmd.get("action")
+            if action == "IMAGE":
                 self._image_worker(req, cmd["prompt"], put)
                 return
-            if cmd.get("action") != "CHAT":
+            if action == "AGENT":
+                put("progress", "Planning... SATVEX is turning your goal into tasks, events and reminders.")
+                try:
+                    summary, actions = make_plan(cmd["prompt"], model=model)
+                except AgentError as exc:
+                    put("done", {"text": str(exc)})
+                    return
+                put("agent_plan", (summary, actions))
+                return
+            extra, question, context = None, req.message, None
+            if action == "BRIEFING":
+                names = [m[1].replace("The user's name is ", "").rstrip(".")
+                         for m in get_memories("The user's name is")]
+                question = BRIEFING_PROMPT.format(name=f" using my name ({names[0]})" if names else "")
+                context = build_context("today plan", planning=True) + "\n" + self._briefing_extras()
+            elif action not in ("CHAT", "DOCS"):
                 result = execute(cmd)
                 if result is not None:
                     put(result["kind"], result)
                     return
-            context = build_context(req.message)
+            if action == "DOCS" or req.docs:
+                question = cmd.get("prompt") or req.message
+                hits = library.search(question, k=5)
+                if not hits and action == "DOCS":
+                    put("done", {"text": "I couldn't find anything about that in **My Documents**. "
+                                         "Add more files there, or rephrase the question."})
+                    return
+                if hits:
+                    extra = ("Answer the question using ONLY these passages from the user's documents. Cite them like "
+                             "[1], [2]. If they don't contain the answer, say so.\n\n" + library.format_sources(hits))
+                    req.sources = "\n".join(
+                        f"{i}. {h['name']}" + (f", page {h['page']}" if h["page"] else "") for i, h in enumerate(hits, 1))
+            if context is None:
+                context = build_context(question)
             attachments = get_attachments(req.conv)
-            for chunk in assistant.stream_ai(req.message, history, context, attachments, req.cancel):
+            for chunk in assistant.stream_ai(question, history, context, attachments, req.cancel, model=model,
+                                             extra_system=extra):
                 put("chunk", chunk)
             put("done", {"chat": True})
         except Exception as exc:
             log.exception("AI request failed")
             put("error", assistant.friendly_error(exc))
+
+    def _briefing_extras(self):
+        from features import habits, study
+        lines = []
+        todo = [h["name"] for h in habits.get_habits() if not h["done_today"]]
+        if todo:
+            lines += ["Habits not done yet today:"] + [f"- {n}" for n in todo]
+        due = sum(d[2] or 0 for d in study.decks())
+        if due:
+            lines.append(f"Flashcards due for review today: {due}")
+        return "\n".join(lines)
 
     def _image_worker(self, req, prompt, put):
         """Generate an image for a chat request (runs on the worker thread)."""
@@ -383,9 +540,20 @@ class ChatMixin:
                     text = (text + "\n\n*(stopped)*") if text else "*(Response stopped.)*"
                 elif not text:
                     text = "*(The model returned an empty reply. Try rephrasing, or Regenerate.)*"
+                if req.sources and not req.cancel.is_set():
+                    text += "\n\n---\n**Sources (My Documents)**\n" + req.sources
             else:
                 text = payload.get("text", "")
             self._finish_request(req, text)
+        elif kind == "agent_plan":
+            summary, actions = payload
+            if alive(req.bubble):
+                set_plain(req.bubble, "Review the plan in the window that opened...")
+
+            def finished(report):
+                self._finish_request(req, (summary + "\n\n" if summary else "") + report)
+                self.refresh_current_page()
+            self.review_plan(summary, actions, finished)
         elif kind == "confirm":
             ok = messagebox.askyesno("Please confirm", payload["question"] + "\n\nThis cannot be undone.", parent=self.root)
             try:
@@ -435,6 +603,13 @@ class ChatMixin:
                                                   parent=self.root)
         if not path:
             return
+        if str(path).lower().endswith(IMAGE_TYPES):  # a photo/screenshot: ask the vision model about it
+            if not alive(self.ai_entry):
+                self.show_ai()
+            self._add_pending_image(path)
+            if prompt:
+                self._insert_prompt(prompt)
+            return
         try:
             self.root.config(cursor="watch")
             self.root.update_idletasks()
@@ -475,6 +650,17 @@ class ChatMixin:
             x = tk.Label(chip, text="✕", font=(FONT, 8, "bold"), fg=MUTED, bg=CARD_ALT, cursor="hand2")
             x.pack(side="left", padx=(0, 8))
             x.bind("<Button-1>", lambda e, a=aid, n=name: self._remove_attachment(a, n))
+        for path in self.pending_images:
+            chip = tk.Frame(self.attach_bar, bg=CARD_ALT, highlightthickness=1, highlightbackground=BORDER)
+            chip.pack(side="left", padx=(0, 6), pady=(0, 2))
+            thumb = self.image_thumbnail(chip, Path(path) if Path(path).exists() else None, 48, bg=CARD_ALT,
+                                         label=Path(path).name)
+            thumb.pack(side="left", padx=(4, 4), pady=3)
+            tk.Label(chip, text="image for the vision model", font=(FONT, 8), fg=WHITE,
+                     bg=CARD_ALT).pack(side="left", padx=(0, 4))
+            x = tk.Label(chip, text="✕", font=(FONT, 8, "bold"), fg=MUTED, bg=CARD_ALT, cursor="hand2")
+            x.pack(side="left", padx=(0, 8))
+            x.bind("<Button-1>", lambda e, p=path: (self.pending_images.remove(p), self._render_attachments()))
 
     def _remove_attachment(self, aid, name):
         if messagebox.askyesno("Remove file", f"Remove {name} from this conversation?", parent=self.root):

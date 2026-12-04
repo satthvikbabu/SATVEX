@@ -18,7 +18,7 @@ _STOP = {"the", "and", "for", "with", "that", "this", "what", "about", "from", "
          "are", "how", "can", "please", "tell", "give", "make", "into", "when", "where", "which"}
 
 
-def build_context(message, now=None):
+def build_context(message, now=None, planning=False):
     now = now or datetime.now()
     try:
         lines = []
@@ -26,7 +26,7 @@ def build_context(message, now=None):
         if memories:
             lines += ["Things the user asked you to remember:"] + [f"- {m[1]}" for m in memories]
 
-        if _PLANNING.search(message):
+        if planning or _PLANNING.search(message):
             pending = [t for t in get_tasks() if not t[5]]
             if pending:
                 lines += ["Pending tasks:"] + [f"- {t[1]} ({t[3]} priority; due {t[4] or 'not set'})" for t in pending[:15]]
