@@ -38,7 +38,8 @@ Only use a DELETE/COMPLETE action when the user clearly names the item. If unsur
 
 ACTIONS = {"ADD_TASK", "GET_TASKS", "COMPLETE_TASK", "DELETE_TASK", "ADD_NOTE", "GET_NOTES", "FIND_NOTE",
            "DELETE_NOTE", "ADD_REMINDER", "GET_REMINDERS", "COMPLETE_REMINDER", "DELETE_REMINDER",
-           "REMEMBER", "GET_MEMORIES", "IMAGE", "CHAT", "NAME_QUERY", "AGENT", "DOCS", "BRIEFING"}
+           "REMEMBER", "GET_MEMORIES", "IMAGE", "CHAT", "NAME_QUERY", "AGENT", "DOCS", "BRIEFING",
+           "WEB", "LINK", "ERROR", "WEATHER"}
 NEEDS_TITLE = {"ADD_TASK", "COMPLETE_TASK", "DELETE_TASK", "FIND_NOTE", "DELETE_NOTE",
                "COMPLETE_REMINDER", "DELETE_REMINDER"}
 
@@ -160,6 +161,32 @@ def fast_command(message, now=None):
         return {"action": "REMEMBER", "content": text.rstrip(".!"),
                 "reply": "Got it - I'll remember that. You can review it under **AI Memory**."}
 
+    # internet: error search, links / YouTube, web lookups, news, weather
+    m = re.match(r"^\s*(?:/error|search (?:this|the|my) error|fix this error|google this error)\s*:?\s*(.+)$",
+                 message, re.I | re.S)
+    if m and m.group(1).strip():
+        return {"action": "ERROR", "prompt": m.group(1).strip()}
+    url = re.search(r"https?://[^\s<>\"')\]]+", text)
+    if url and len(text) <= 600 and not re.match(r"^(?:please\s+)?(?:add|create|make|new|save|remind|set|note|task|"
+                                                  r"to-?do|remember|delete|remove)\b", text, re.I):
+        rest = (text[:url.start()] + " " + text[url.end():]).strip(" :-")
+        return {"action": "LINK", "prompt": url.group(0).rstrip(".,;!?"), "content": rest}
+    m = re.match(r"^(?:/web|/search|search (?:the )?(?:web|internet|online)(?: for| about)?|search online(?: for)?|"
+                 r"look up|lookup|look online for|google)\s*:?\s+(.+)$", text, re.I)
+    if m:
+        return {"action": "WEB", "prompt": m.group(1).strip()}
+    m = re.match(r"^(?:/news|(?:what(?:'s| is) the |show me the |any )?(?:latest )?news(?: on| about| for)?)\s*:?\s*(.+)$",
+                 text, re.I)
+    if m and m.group(1).strip() and not re.match(r"^(?:paper|letter|reporter)", m.group(1), re.I):
+        return {"action": "WEB", "prompt": "latest news " + m.group(1).strip(), "content": "news"}
+    m = re.fullmatch(r"(?:what(?:'s| is) the |how(?:'s| is) the |show (?:me )?the |check the )?weather(?: like)?"
+                     r"(?:\s+(?:in|at|for)\s+([a-z][a-z .'-]{1,40}?))?(?:\s+(?:today|now|right now|tomorrow))?|"
+                     r"will it rain(?: today| tomorrow)?(?:\s+in\s+([a-z][a-z .'-]{1,40}?))?(?: today| tomorrow)?|/weather(?:\s+(.+))?",
+                     low)
+    if m:
+        city = next((g for g in m.groups() if g), "")
+        return {"action": "WEATHER", "prompt": city.strip()}
+
     # agent mode, document questions and the daily briefing
     m = re.match(r"^(?:/plan|/agent|agent\s*:|plan and schedule|schedule my)\s*(.+)$", text, re.I)
     if m and m.group(1).strip():
@@ -242,7 +269,7 @@ def normalize_command(cmd, now=None):
             clean[key] = str(value).strip()
     if action in NEEDS_TITLE and not clean.get("title"):
         return {"action": "CHAT"}
-    if action in ("IMAGE", "AGENT", "DOCS") and not clean.get("prompt"):
+    if action in ("IMAGE", "AGENT", "DOCS", "WEB", "LINK", "ERROR") and not clean.get("prompt"):
         return {"action": "CHAT"}
     if action == "ADD_NOTE" and not (clean.get("content") or clean.get("title")):
         return {"action": "CHAT"}

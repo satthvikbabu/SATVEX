@@ -179,10 +179,11 @@ ACTIONS_SYSTEM = ("Extract concrete action items (things someone must do: assign
                   "\"24 December\") or \"\"}]}. Do not calculate dates. Return an empty list if there are none.")
 
 
-def _chat(system, text, json_mode=False):
+def _chat(system, text, json_mode=False, max_tokens=900):
     from ai import assistant
     kwargs = {"format": "json"} if json_mode else {}
-    resp = assistant._client().chat(model=assistant.model_name(), options=assistant._options(temperature=0.2),
+    options = {**assistant._options(temperature=0.2), "num_predict": max_tokens}  # stop runaway output
+    resp = assistant._client().chat(model=assistant.model_name(), options=options,
                                     messages=[{"role": "system", "content": system},
                                               {"role": "user", "content": text}], **kwargs)
     return resp["message"]["content"] if isinstance(resp, dict) else resp.message.content
@@ -212,7 +213,8 @@ def resolve_deadline(words, now=None):
     now = now or datetime.now()
     for fmt in ("%d %B", "%B %d", "%d %b", "%b %d"):  # "24 December", "December 24"
         try:
-            d = datetime.strptime(re.sub(r"(\d+)(st|nd|rd|th)", r"\1", words), fmt).replace(year=now.year).date()
+            plain = re.sub(r"(\d+)(st|nd|rd|th)", r"\1", words)
+            d = datetime.strptime(f"{plain} {now.year}", fmt + " %Y").date()  # give the year explicitly
             return (d if d >= now.date() else d.replace(year=now.year + 1)).isoformat()
         except ValueError:
             continue

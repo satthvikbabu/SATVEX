@@ -25,7 +25,7 @@ if not defined ISCC (
 %ISCC% installer.iss
 if errorlevel 1 goto failed
 echo.
-echo Done: installer\SATVEX_Setup_6.0.exe
+echo Done: installer\SATVEX_Setup_6.1.exe
 pause
 exit /b 0
 :failed

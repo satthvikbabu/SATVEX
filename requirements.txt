@@ -7,6 +7,7 @@ SpeechRecognition>=3.10
 pypdf>=4.0
 python-docx>=1.1
 openpyxl>=3.1
+youtube-transcript-api>=1.0   # YouTube video summaries
 
 # Optional - installed by Install_Voice_Input.bat
 #   PyAudio          microphone access (required for voice input)

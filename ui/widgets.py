@@ -93,7 +93,8 @@ def textbox(parent, height=8):
 
 
 # --------------------------------------------------------------------------- Markdown
-_INLINE = re.compile(r"(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|(?<![*\w])\*[^*\s][^*\n]*?\*(?![*\w]))")
+_INLINE = re.compile(r"(https?://[^\s<>()\[\]]+|\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|"
+                     r"(?<![*\w])\*[^*\s][^*\n]*?\*(?![*\w]))")
 
 
 def _inline(text, base, out):
@@ -102,7 +103,12 @@ def _inline(text, base, out):
         if m.start() > pos:
             out.append((text[pos:m.start()], base))
         tok = m.group(0)
-        if tok.startswith(("**", "__")):
+        if tok.startswith("http"):  # a web address: clickable
+            url = tok.rstrip(".,;:!?'\"")
+            out.append((url, base + ("link",)))
+            if len(url) < len(tok):
+                out.append((tok[len(url):], base))
+        elif tok.startswith(("**", "__")):
             out.append((tok[2:-2], base + ("bold",)))
         elif tok.startswith("`"):
             out.append((tok[1:-1], base + ("code",)))
@@ -172,6 +178,21 @@ def configure_markdown_tags(t):
     t.tag_configure("bullet", foreground=ACCENT)
     t.tag_configure("muted", foreground=MUTED)
     t.tag_configure("quote", foreground=MUTED, lmargin1=14, lmargin2=14)
+    t.tag_configure("link", foreground=ACCENT, underline=True)
+    t.tag_bind("link", "<Enter>", lambda e: t.configure(cursor="hand2"))
+    t.tag_bind("link", "<Leave>", lambda e: t.configure(cursor="xterm"))
+    t.tag_bind("link", "<Button-1>", lambda e: _open_link(t, e))
+
+
+def _open_link(t, event):
+    """Open the web address under the mouse in the default browser."""
+    import webbrowser
+    index = t.index(f"@{event.x},{event.y}")
+    rng = t.tag_prevrange("link", index + "+1c")
+    if rng:
+        url = t.get(*rng).strip()
+        if url.startswith(("http://", "https://")):
+            webbrowser.open(url)
 
 
 def fit_height(t):

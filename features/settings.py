@@ -23,6 +23,8 @@ DEFAULTS = {
     "quick_hotkey": "1",                  # Ctrl+Shift+Space opens Quick Ask from anywhere
     "briefing_auto": "1",                 # show the daily briefing on the first start of the day
     "briefing_last": "",
+    "internet": "1",                      # master switch for web lookups, links, YouTube, weather, error search
+    "weather_city": "",                   # city for the weather line in the daily briefing
 }
 
 

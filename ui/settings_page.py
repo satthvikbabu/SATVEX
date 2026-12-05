@@ -100,6 +100,24 @@ class SettingsMixin:
             values[key] = combo
         tk.Frame(box, bg=CARD, height=8).pack()
 
+        # ---------------------------------------------------------------- internet
+        box = self._settings_card("Internet", "Used only when you ask: web lookups (Wikipedia, news, instant answers), "
+                                              "reading links and YouTube videos, /error search on Stack Overflow, and "
+                                              "weather. Everything else in SATVEX stays offline.")
+        net = tk.IntVar(value=0 if get_setting("internet") == "0" else 1)
+        tk.Checkbutton(box, text="Allow internet features", variable=net, bg=CARD, fg=WHITE, selectcolor=CARD,
+                       activebackground=CARD, activeforeground=WHITE).pack(anchor="w", padx=12)
+        values["internet"] = net
+        row = self._settings_row(box, "Weather city")
+        city = tk.Entry(row, width=30, font=(FONT, 10), bg=BG, fg=WHITE, insertbackground=WHITE, relief="flat",
+                        highlightthickness=1, highlightbackground="#2a3242")
+        city.insert(0, get_setting("weather_city") or "")
+        city.pack(side="left", ipady=3)
+        tk.Label(row, text="e.g. Hyderabad - shown in your daily briefing", fg=MUTED, bg=CARD,
+                 font=(FONT, 9)).pack(side="left", padx=8)
+        values["weather_city"] = city
+        tk.Frame(box, bg=CARD, height=10).pack()
+
         # ---------------------------------------------------------------- background
         box = self._settings_card("Background & briefing", "Changes to the tray icon and hotkey apply after restarting SATVEX.")
         for key, text in (("close_to_tray", "Closing the window keeps SATVEX running in the system tray (reminders keep working)"),
@@ -203,8 +221,9 @@ class SettingsMixin:
         for key in ("smart_model", "vision_model", "embed_model"):
             if values[key].get().strip():
                 set_setting(key, values[key].get().strip())
-        for key in ("close_to_tray", "quick_hotkey", "briefing_auto"):
+        for key in ("close_to_tray", "quick_hotkey", "briefing_auto", "internet"):
             set_setting(key, "1" if values[key].get() else "0")
+        set_setting("weather_city", values["weather_city"].get().strip())
         self.ollama_state = (None, "Checking local AI...")
         self.check_ollama_async()
         messagebox.showinfo("SATVEX", "Settings saved.", parent=self.root)

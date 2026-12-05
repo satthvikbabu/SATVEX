@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
                                                  VarFileInfo, VarStruct, VSVersionInfo)
 
-APP_VERSION = (6, 0, 0, 0)
+APP_VERSION = (6, 1, 0, 0)
 
 datas = [("assets", "assets")]
 binaries = []
@@ -14,7 +14,7 @@ hiddenimports = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "pythoncom", "pywin
 
 OPTIONAL = ("faster_whisper", "ctranslate2", "onnxruntime", "av")  # offline speech: bundled only if installed
 for package in ("ollama", "pyttsx3", "comtypes", "speech_recognition", "diffusers", "transformers", "tokenizers",
-                "safetensors", "huggingface_hub", "accelerate", "kernels") + OPTIONAL:
+                "safetensors", "huggingface_hub", "accelerate", "kernels", "youtube_transcript_api") + OPTIONAL:
     try:
         d, b, h = collect_all(package)
     except Exception:

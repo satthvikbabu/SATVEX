@@ -1,5 +1,19 @@
 # Changelog
 
+## 6.1 - Internet features (only when you ask)
+- **Web lookups**: `search the web for ...`, `look up ...`, or the **🌐 Web** button. Answers use Wikipedia,
+  DuckDuckGo Instant Answers and Google News, with numbered sources.
+- **News**: `news about ISRO` gives the latest headlines with dates and sources.
+- **Link summaries**: paste any web page or online PDF link to get a summary, or ask a question about it.
+- **YouTube summaries**: paste a video link to get an overview and key points with timestamps (from the captions).
+- **Error search**: `/error <message>` finds similar Stack Overflow questions and explains the fix.
+- **Weather**: `weather`, `weather in Chennai`, `will it rain today`; also in the daily briefing (set your city
+  in Settings → Internet).
+- Web addresses in replies are clickable. The master **Allow internet features** switch is in Settings.
+- SATVEX identifies itself honestly to web services, uses only free sources that allow apps, and treats
+  web text as information only (it never acts on instructions found in pages).
+- 11 new tests (55 in total).
+
 ## 6.0 - Agent, documents, recorder and more
 - **Agent mode**: describe a goal ("plan my exam week") and SATVEX proposes tasks, calendar blocks and reminders.
   You tick what you want before anything is created. Page *Agent*, or `/plan ...` in chat.

@@ -23,7 +23,7 @@ from ui.tools import ToolsMixin
 from ui.widgets import ScrollableFrame, alive, button, entry, find_scrollable
 
 log = logging.getLogger("satvex")
-APP_VERSION = "6.0"
+APP_VERSION = "6.1"
 
 
 class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin, SmartMixin):
@@ -522,7 +522,8 @@ def selftest(with_image=False):
     for module in ("ollama", "pyttsx3", "pyttsx3.drivers.sapi5", "speech_recognition", "pyaudio", "pypdf", "docx",
                    "openpyxl", "plyer.platforms.win.notification", "PIL.ImageTk", "PIL.ImageGrab", "win32clipboard",
                    "pythoncom", "win32gui", "faster_whisper", "ai.agent", "features.library", "features.recorder",
-                   "features.study", "features.habits", "features.tray", "ui.smart_pages"):
+                   "features.study", "features.habits", "features.tray", "ui.smart_pages", "features.web",
+                   "youtube_transcript_api"):
         check(f"import {module}", lambda m=module: (importlib.import_module(m), "")[1])
 
     def tk_check():
