@@ -362,6 +362,36 @@ def stream_ai(message, history=None, context=None, attachments=None, cancel_even
                 pass
 
 
+QUERY_SYSTEM = ("Turn the user's latest message into ONE short web search query (2-8 words, English). Include the "
+                "specific names, places, languages and dates it refers to, taking them from the earlier conversation "
+                "when the message depends on it (e.g. 'and in december?' after talking about Telugu films -> "
+                "'Telugu films December 2026'). Expand vague dates using today's date: {today}. "
+                "Return ONLY JSON: {{\"query\": \"...\"}}")
+_FILLER = re.compile(r"\b(?:can|could|would|will|you|u|please|pls|tell|me|show|give|let|know|i|want|to|what|which|"
+                     r"are|is|the|a|an|about|going|and|some|any|list|of|do|does)\b", re.I)
+
+
+def search_query(message, history=None, model=None, now=None):
+    """A short, specific search query for a chatty question (falls back to keyword cleanup)."""
+    now = now or datetime.now()
+    recent = "\n".join(f"{h['role']}: {h['content'][:300]}" for h in (history or [])[-4:]
+                       if h.get("role") in ("user", "assistant"))
+    try:
+        resp = _client().chat(model=model or model_name(), format="json",
+                              options={**_options(temperature=0), "num_predict": 40},
+                              messages=[{"role": "system", "content": QUERY_SYSTEM.format(today=now.strftime("%d %B %Y"))},
+                                        {"role": "user", "content": (f"Earlier conversation:\n{recent}\n\n" if recent else "")
+                                         + f"Latest message: {message}"}])
+        raw = resp["message"]["content"] if isinstance(resp, dict) else resp.message.content
+        query = " ".join(str(json.loads(raw).get("query", "")).split())[:120]
+        if 2 <= len(query) and len(query.split()) <= 12:
+            return query
+    except Exception as exc:
+        log.info("Query rewrite failed: %s", exc)
+    words = _FILLER.sub(" ", message)
+    return " ".join(re.sub(r"[^\w\s'-]", " ", words).split())[:120] or message[:120]
+
+
 IMAGE_PROMPT_SYSTEM = (
     "You turn a short image idea into a prompt for the Stable Diffusion image generator. "
     "Describe the subject, setting, lighting, composition and visual style as comma-separated phrases. "

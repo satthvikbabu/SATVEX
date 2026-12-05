@@ -476,7 +476,7 @@ class ChatMixin:
                                 "Say the day is clear and suggest adding a few tasks; do not make any up.")
             elif action in ("WEB", "LINK", "ERROR", "WEATHER"):
                 try:
-                    prepared = self._prepare_internet(req, cmd, put, model)
+                    prepared = self._prepare_internet(req, cmd, put, model, history)
                 except web.WebError as exc:
                     put("done", {"text": str(exc)})
                     return
@@ -501,12 +501,18 @@ class ChatMixin:
                     req.sources = "\n".join(
                         f"{i}. {h['name']}" + (f", page {h['page']}" if h["page"] else "") for i, h in enumerate(hits, 1))
             if req.web and action == "CHAT" and extra is None:  # 🌐 Web is on: look the question up first
+                put("progress", "Working out what to search for...")
+                query = assistant.search_query(req.message, history, model=model)
                 try:
-                    sources = web.research(req.message, progress=lambda m: put("progress", m))
+                    sources = web.research(query, progress=lambda m: put("progress", m), question=req.message)
                     extra = WEB_SYSTEM + web.format_sources(sources)
                     req.sources = web.source_list(sources)
                 except web.WebError as exc:
-                    put("progress", f"{exc} Answering without the internet...".replace("**", ""))
+                    if web.NEWSY.search(req.message + " " + query):  # recent events: never guess
+                        put("done", {"text": str(exc)})
+                        return
+                    req.page_note = ("\n\n*(Nothing relevant was found online, so this answer comes from SATVEX's own "
+                                     "knowledge, which may be out of date.)*")
             if context is None:
                 context = build_context(question)
             attachments = get_attachments(req.conv)
@@ -518,7 +524,7 @@ class ChatMixin:
             log.exception("AI request failed")
             put("error", assistant.friendly_error(exc))
 
-    def _prepare_internet(self, req, cmd, put, model):
+    def _prepare_internet(self, req, cmd, put, model, history=None):
         """Fetch what an internet command needs. Returns (question, extra system text), or None when the
         reply was already sent. Raises web.WebError with a user-facing message."""
         action, prompt = cmd["action"], cmd.get("prompt", "")
@@ -528,7 +534,12 @@ class ChatMixin:
             put("done", {"text": web.weather_text(web.weather(prompt or None))})
             return None
         if action == "WEB":
-            sources = web.research(prompt, progress=say, max_sources=8 if cmd.get("content") == "news" else 7)
+            query = prompt
+            if cmd.get("content") != "news" and (len(prompt.split()) > 6 or history):
+                say("Working out what to search for...")
+                query = assistant.search_query(prompt, history, model=model)
+            sources = web.research(query, progress=say, max_sources=8 if cmd.get("content") == "news" else 6,
+                                   question=req.message)
             req.sources = web.source_list(sources)
             question = (f"Summarise the latest news about {prompt.replace('latest news ', '')} as short bullet points "
                         "with dates, newest first." if cmd.get("content") == "news" else req.message)
@@ -650,8 +661,9 @@ class ChatMixin:
                     text = (text + "\n\n*(stopped)*") if text else "*(Response stopped.)*"
                 elif not text:
                     text = "*(The model returned an empty reply. Try rephrasing, or Regenerate.)*"
-                if req.sources and not req.cancel.is_set():
-                    text += req.page_note + "\n\n---\n**Sources**\n" + req.sources
+                text += req.page_note
+                if req.sources:  # shown even when stopped, so you can always check where facts came from
+                    text += "\n\n---\n**Sources**\n" + req.sources
             else:
                 text = payload.get("text", "")
             self._finish_request(req, text)

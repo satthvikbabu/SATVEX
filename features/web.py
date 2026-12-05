@@ -43,23 +43,38 @@ def _client(timeout=15):
 
 
 # --------------------------------------------------------------------------- HTML -> text
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+          "november", "december")
+
+
 class _TextExtractor(HTMLParser):
-    SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "aside", "button", "iframe"}
-    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article", "pre",
-             "blockquote", "table", "ul", "ol"}
+    """Readable text from HTML. Table rows become one line each ("cell | cell | cell"), and in date-grouped
+    tables (e.g. Wikipedia film lists, where "DECEMBER" and "4" span many rows) every row gets its date."""
+    SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "aside", "button", "iframe", "sup"}
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "pre",
+             "blockquote", "ul", "ol"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts, self.title, self._skip, self._in_title = [], "", 0, False
+        self._row = self._cell = None
+        self._month = self._day = ""
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self._skip += 1
         elif tag == "title":
             self._in_title = True
-        elif tag in self.BLOCK:
+        elif tag == "table":
+            self._month = self._day = ""
             self.parts.append("\n")
-        if tag in ("h1", "h2", "h3"):
+        elif tag == "tr":
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = []
+        elif tag in self.BLOCK:
+            self.parts.append("\n" if self._cell is None else " ")
+        if tag in ("h1", "h2", "h3") and self._cell is None:
             self.parts.append("## ")
 
     def handle_endtag(self, tag):
@@ -67,13 +82,40 @@ class _TextExtractor(HTMLParser):
             self._skip -= 1
         elif tag == "title":
             self._in_title = False
-        elif tag in self.BLOCK:
+        elif tag in ("td", "th") and self._cell is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self._emit_row(self._row)
+            self._row = None
+        elif tag in self.BLOCK and self._cell is None:
             self.parts.append("\n")
+
+    def _emit_row(self, cells):
+        cells = [re.sub(r"\[\d+\]", "", c).strip() for c in cells]  # drop reference marks like [144]
+        cells = [c for c in cells if c]
+        while cells:
+            low = cells[0].lower().replace(" ", "")
+            if low in MONTHS or low[:3] in [m[:3] for m in MONTHS] and len(low) <= 4:
+                self._month = next(m for m in MONTHS if m.startswith(low[:3])).title()
+                self._day = ""
+            elif re.fullmatch(r"\d{1,2}", cells[0]) and self._month:
+                self._day = cells[0]
+            else:
+                break
+            cells = cells[1:]
+        if cells:
+            date = f"{self._month} {self._day}".strip()
+            self.parts.append("\n" + (f"{date}: " if date else "") + " | ".join(cells) + "\n")
 
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif not self._skip:
+        elif self._skip:
+            return
+        elif self._cell is not None:
+            self._cell.append(data)
+        else:
             self.parts.append(data)
 
 
@@ -124,9 +166,19 @@ def wikipedia(query, k=3):
         def article(h):
             pages = c.get(api, params={"action": "query", "prop": "extracts", "explaintext": 1, "titles": h["title"],
                                        "format": "json", "formatversion": 2}).json()["query"]["pages"]
+            text = pages[0].get("extract", "")
+            if len(text) < 3000:  # list articles keep their content in tables, which plain extracts leave out
+                try:
+                    page = c.get(api, params={"action": "parse", "page": h["title"], "prop": "text",
+                                              "format": "json", "formatversion": 2}).json()
+                    _t, table_text = html_to_text(page.get("parse", {}).get("text", ""), min_line=15)
+                    if len(table_text) > len(text):
+                        text = table_text[:80000]
+                except Exception as exc:
+                    log.info("Wikipedia tables unavailable for %s: %s", h["title"], exc)
             return {"title": f"{h['title']} - Wikipedia", "snippet": _clean(h.get("snippet")),
                     "url": "https://en.wikipedia.org/wiki/" + quote_plus(h["title"].replace(" ", "_"), safe="_()"),
-                    "text": pages[0].get("extract", "")}
+                    "text": text}
         with ThreadPoolExecutor(max_workers=k) as pool:
             return list(pool.map(article, hits))
 
@@ -217,32 +269,89 @@ def fetch_page(url, max_chars=40000):
     return {"title": title or final, "url": final, "text": text[:max_chars]}
 
 
+_STOP = set("""the and for with that this what which who whom how why when where are was were been being have has had
+does did can could would should will shall may might must you your yours our ours they them their its about into from
+over under than then there here some any all also just only very more most much many tell show give find please want
+need know let get got going gone make made like says said say""".split())
+# Words that appear in almost every result for their topic, so they can't decide whether a result is relevant.
+_GENERIC = set("""film films movie movies list lists latest new news release released releases releasing upcoming
+best top today year years month months week weeks day days date dates info information details detail explain
+explanation work works working way ways meaning definition example examples guide tutorial update updates time times
+people thing things""".split()) | set(MONTHS) | {m[:3] for m in MONTHS}
+
+
+def _terms(text):
+    """Meaningful words of a query, singular-ish, with month abbreviations expanded."""
+    words = []
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(w) < 3 or w in _STOP:
+            continue
+        w = w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+        words.append(w)
+        full = next((m for m in MONTHS if m.startswith(w) and len(w) >= 3), None)
+        if full and full != w:
+            words.append(full)
+    return list(dict.fromkeys(words))
+
+
+def is_relevant(source, query):
+    """Does a source mention the query's key terms (the specific words, not 'films' or '2026')?"""
+    key = [t for t in _terms(query) if t not in _GENERIC and not t.isdigit()]
+    hay = (source.get("title", "") + " " + source.get("text", "") + " " + source.get("snippet", "")).lower()
+    if not key:  # only generic words: require most of them
+        terms = _terms(query)
+        return not terms or sum(t in hay for t in terms) >= max(1, len(terms) // 2)
+    missing = sum(t not in hay for t in key)
+    return missing <= len(key) // 3
+
+
 def best_excerpt(text, query, size=1800):
-    """The part of a long page that best matches the question."""
+    """The lines and paragraphs of a long page that best match the question, kept in page order."""
     if len(text) <= size:
         return text
-    words = {w for w in re.findall(r"[a-z0-9]{3,}", query.lower())}
-    paras = [p for p in re.split(r"\n\s*\n|\n(?=## )", text) if p.strip()]
-    scored = sorted(range(len(paras)), key=lambda i: -sum(paras[i].lower().count(w) for w in words))
+    words = _terms(query)
+    months = [w for w in words if w in MONTHS]
+    units = [ln for ln in text.split("\n") if ln.strip()]  # judge line by line (paragraphs, table rows)
+    # skip footnotes ("^ ...") and year/number menus: they repeat keywords but never answer anything
+    units = [u for u in units if not u.lstrip().startswith("^") and len(re.sub(r"[\d\s|]", "", u)) > 10]
+
+    def score(u):
+        low = u.lower()
+        s = sum(low.count(w) * (2 if w not in _GENERIC else 1) for w in words)
+        if any(low.startswith(m) for m in months):  # a dated row for the month the user asked about
+            s += 10
+        return s
+    scores = [score(u) for u in units]
     keep, total = set(), 0
-    for i in scored:
-        if total >= size:
+    for i in sorted(range(len(units)), key=lambda i: -scores[i]):
+        if total >= size or scores[i] == 0 and keep:
             break
         keep.add(i)
-        total += len(paras[i])
-    out = "\n".join(paras[i] for i in sorted(keep))
-    return out[:size]
+        total += len(units[i]) + 1
+    return "\n".join(units[i] for i in sorted(keep))[:size]
 
 
-def research(query, progress=None, max_sources=7):
-    """Look the question up and return sources trimmed to the passages that matter, for the model."""
+def research(query, progress=None, max_sources=6, question=None):
+    """Look the query up and return only RELEVANT sources, trimmed to the passages that matter.
+
+    Raises WebError (nothing relevant found) instead of returning unrelated pages, so the model is never
+    handed sources that don't match and tempted to guess."""
     say = progress or (lambda _m: None)
-    say("Looking it up online (Wikipedia, news, instant answers)...")
+    say(f"Looking up \"{query}\" online (Wikipedia, news, instant answers)...")
+    focus = f"{query} {question or ''}"
     sources = []
-    for res in search(query)[:max_sources]:
-        text = best_excerpt(res.get("text") or res.get("snippet", ""), query, size=1800)
+    for res in search(query):
+        if not is_relevant(res, query):
+            log.info("Dropped unrelated source: %s", res.get("title"))
+            continue
+        text = best_excerpt(res.get("text") or res.get("snippet", ""), focus, size=2500)
         if text.strip():
             sources.append({**res, "text": text})
+        if len(sources) >= max_sources:
+            break
+    if not sources:
+        raise WebError(f"I couldn't find reliable information about **{query}** online, so I won't guess. "
+                       "Try different words, or paste a link to a page that has the answer.")
     return sources
 
 

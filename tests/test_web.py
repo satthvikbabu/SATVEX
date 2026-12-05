@@ -62,6 +62,37 @@ class ParsingTests(unittest.TestCase):
                            ["The capital of France is Paris, famous for the Eiffel Tower."])
         self.assertIn("Paris", web.best_excerpt(text, "what is the capital of france", size=200))
 
+    def test_dated_table_rows(self):
+        table = ("<table><tr><th>Opening</th><th>Title</th><th>Director</th></tr>"
+                 "<tr><td rowspan=3>DECEMBER</td><td rowspan=2>4</td><td>Alias Rukmini</td><td>M. Devasoth</td><td>[1]</td></tr>"
+                 "<tr><td>Srimathi</td><td>V. Khanderao</td></tr>"
+                 "<tr><td>11</td><td>Pocket Rockkets</td><td>Rudra Atri</td></tr></table>")
+        _t, text = web.html_to_text(table, min_line=10)
+        self.assertIn("December 4: Alias Rukmini | M. Devasoth", text)
+        self.assertIn("December 4: Srimathi", text)
+        self.assertIn("December 11: Pocket Rockkets", text)
+        self.assertNotIn("[1]", text)
+
+    def test_relevance_filter(self):
+        q = "Telugu films December 2026"
+        self.assertTrue(web.is_relevant({"title": "List of Telugu films of 2026", "text": "..."}, q))
+        self.assertFalse(web.is_relevant({"title": "List of American films of 2026", "text": "December releases"}, q))
+        self.assertFalse(web.is_relevant({"title": "Minions (Despicable Me)", "text": "yellow creatures"}, q))
+        self.assertTrue(web.is_relevant({"title": "Vaccine", "text": "vaccines train the immune system"},
+                                        "how vaccines train the immune system"))
+
+    def test_excerpt_prefers_dated_rows(self):
+        text = "\n".join(["^ Telugu news, Telugu (in Telugu). Retrieved 2026."] * 30 + ["1990 1991 1992"] +
+                         ["October 2: Old film | Someone"] * 5 + ["December 4: Alias Rukmini | Director"])
+        out = web.best_excerpt(text, "Telugu films December 2026", size=120)
+        self.assertIn("December 4: Alias Rukmini", out)
+        self.assertNotIn("^ Telugu", out)
+
+    def test_query_rewrite_fallback(self):
+        with mock.patch.object(assistant, "_client", side_effect=OSError("no ollama")):
+            q = assistant.search_query("can you tell me what movies are released in dec 2026")
+        self.assertEqual(q, "movies released in dec 2026")
+
     def test_weather_text(self):
         w = {"place": "Hyderabad, India", "now": 28, "feels": 30, "sky": "clear sky", "high": 31, "low": 20,
              "rain": 70, "uv": 8, "humidity": 40, "wind": 5, "day_sky": "rain"}

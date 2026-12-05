@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
                                                  VarFileInfo, VarStruct, VSVersionInfo)
 
-APP_VERSION = (6, 1, 0, 0)
+APP_VERSION = (6, 1, 1, 0)
 
 datas = [("assets", "assets")]
 binaries = []

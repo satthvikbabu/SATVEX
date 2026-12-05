@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.1.1 - More accurate web answers
+- Chatty questions are rewritten into a proper search, using the conversation for context
+  ("what movies release in dec?" after talking about Telugu films -> "Telugu movies released December 2026").
+- Unrelated results are thrown away instead of being given to the AI.
+- If nothing relevant is found for a recent-events question, SATVEX says so instead of letting the model guess.
+- Wikipedia tables are read row by row with their dates (e.g. film release lists), and footnotes are skipped.
+- Sources are shown even when you stop a reply.
+- 4 new tests (59 in total).
+
 ## 6.1 - Internet features (only when you ask)
 - **Web lookups**: `search the web for ...`, `look up ...`, or the **🌐 Web** button. Answers use Wikipedia,
   DuckDuckGo Instant Answers and Google News, with numbered sources.
