@@ -7,12 +7,12 @@
 **Your work. Your intelligence.**
 An offline, privacy-first AI productivity assistant for Windows: an agent that plans your work, chat over your own documents, a lecture recorder, study cards, voice and image generation, all running on your own computer.
 
-![Version](https://img.shields.io/badge/version-6.1.1-315efb)
+![Version](https://img.shields.io/badge/version-6.1.2-315efb)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)
 ![AI](https://img.shields.io/badge/AI-Ollama%20%C2%B7%20Qwen3%204B-black)
 ![Images](https://img.shields.io/badge/images-Stable%20Diffusion%20Turbo-8A2BE2)
-![Tests](https://img.shields.io/badge/tests-59%20passing-238636)
+![Tests](https://img.shields.io/badge/tests-60%20passing-238636)
 
 </div>
 
@@ -59,7 +59,7 @@ switch in Settings turns it off completely.
    ollama pull qwen2.5vl:3b          # optional: screenshots and photos (3.2 GB)
    ollama pull qwen3:8b              # optional: Smart mode (5.2 GB)
    ```
-2. Run `SATVEX_Setup_6.1.1.exe` from the [Releases](../../releases) page. No admin rights are needed.
+2. Run `SATVEX_Setup_6.1.2.exe` from the [Releases](../../releases) page. No admin rights are needed.
 3. Open **SATVEX** from the Start menu or desktop.
 
 ### Option B: run from source
@@ -150,7 +150,7 @@ Uninstalling SATVEX keeps your data. Back up anytime from **Settings & Backup**.
 ```powershell
 .\Run_Tests.bat                      # run all unit tests
 .\Launch_SATVEX_Debug.bat            # run with a console to see errors
-.\build_app.bat                      # build dist\SATVEX\SATVEX.exe and installer\SATVEX_Setup_6.1.1.exe
+.\build_app.bat                      # build dist\SATVEX\SATVEX.exe and installer\SATVEX_Setup_6.1.2.exe
 dist\SATVEX\SATVEX.exe --selftest    # verify a build (results in data\selftest.txt)
 ```
 Building the installer needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).

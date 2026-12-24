@@ -305,9 +305,22 @@ def understand_command(message, now=None):
 
 
 # --------------------------------------------------------------------------- chat
-def build_messages(message, history=None, context=None, attachments=None, now=None, images=None):
+def identity_line(model):
+    """Tell the model what it actually is, so "which model are you?" gets a true answer."""
+    family = model.split(":")[0].rstrip("0123456789.") or model
+    return (f"\nYou are running on the open-source model {model} (the {family} family), served locally by "
+            "Ollama. Ollama is only the program that runs you, not your model. If asked which model or AI "
+            f"you are, say you are SATVEX running {model}.")
+
+
+def build_messages(message, history=None, context=None, attachments=None, now=None, images=None, model=None):
     now = now or datetime.now()
-    system = CHAT_SYSTEM + f"\nCurrent local date and time: {now:%A, %d %B %Y, %H:%M}."
+    if not model:
+        try:
+            model = model_name()
+        except Exception:  # no database yet (e.g. in tests)
+            model = "qwen3:4b-instruct"
+    system = CHAT_SYSTEM + identity_line(model) + f"\nCurrent local date and time: {now:%A, %d %B %Y, %H:%M}."
     messages = [{"role": "system", "content": system}]
     if context:
         messages.append({"role": "system", "content": "Relevant information from the user's SATVEX workspace. "
@@ -338,10 +351,11 @@ def stream_ai(message, history=None, context=None, attachments=None, cancel_even
 
     model: which Ollama model to use (default: the Fast model). images: picture paths for a vision model.
     extra_system: an additional system message (e.g. passages from My Documents)."""
-    messages = build_messages(message, history, context, attachments, images=images)
+    model = model or model_name()
+    messages = build_messages(message, history, context, attachments, images=images, model=model)
     if extra_system:
         messages.insert(1, {"role": "system", "content": extra_system})
-    response = _client().chat(model=model or model_name(), stream=True, options=_options(), messages=messages)
+    response = _client().chat(model=model, stream=True, options=_options(), messages=messages)
     try:
         for part in response:
             if cancel_event is not None and cancel_event.is_set():

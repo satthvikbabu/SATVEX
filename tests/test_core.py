@@ -222,5 +222,13 @@ class TextHelperTests(unittest.TestCase):
         self.assertNotIn("```", "".join(s for s, _ in segs))
 
 
+
+class IdentityTests(unittest.TestCase):
+    def test_system_prompt_names_model(self):
+        from ai import assistant
+        msgs = assistant.build_messages("which model are you?", model="qwen3:8b")
+        self.assertIn("qwen3:8b", msgs[0]["content"])
+        self.assertIn("not your model", msgs[0]["content"])
+
 if __name__ == "__main__":
     unittest.main()

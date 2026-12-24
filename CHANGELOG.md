@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.1.2 - Knows which model it is
+- SATVEX now tells the AI which model it runs on, so "which model are you?" answers
+  "qwen3:4b-instruct" (or your chosen model) instead of wrongly saying "Ollama".
+- 1 new test (60 in total).
+
 ## 6.1.1 - More accurate web answers
 - Chatty questions are rewritten into a proper search, using the conversation for context
   ("what movies release in dec?" after talking about Telugu films -> "Telugu movies released December 2026").
