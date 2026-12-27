@@ -100,6 +100,14 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("umbrella", text)
         self.assertIn("sunscreen", text)
 
+    def test_needs_live(self):
+        for q in ("who is the current prime minister of india", "gold rate today", "latest iphone",
+                  "who won the match yesterday", "telugu movies releasing this week", "bitcoin price"):
+            self.assertTrue(web.needs_live(q), q)
+        for q in ("explain photosynthesis", "write a python function to sort a list", "hi",
+                  "what is the meaning of resilience", "how do vaccines work"):
+            self.assertFalse(web.needs_live(q), q)
+
 
 class CommandTests(unittest.TestCase):
     def test_internet_commands(self):

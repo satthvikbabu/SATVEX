@@ -23,7 +23,7 @@ from ui.tools import ToolsMixin
 from ui.widgets import ScrollableFrame, alive, button, entry, find_scrollable
 
 log = logging.getLogger("satvex")
-APP_VERSION = "6.1.2"
+APP_VERSION = "6.1.3"
 
 
 class SatvexApp(ChatMixin, ImagesMixin, PagesMixin, ToolsMixin, SettingsMixin, SmartMixin):

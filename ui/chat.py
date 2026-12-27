@@ -89,6 +89,9 @@ class ChatMixin:
 
     def check_ollama_async(self):
         def run():
+            if not assistant.ollama_running():
+                self.ui_queue.put(("ollama", (None, "Starting Ollama (runs the Qwen model)...")))
+                assistant.ensure_ollama()
             ok, msg = assistant.check_ollama()
             self.ui_queue.put(("ollama", (ok, msg)))
         threading.Thread(target=run, daemon=True).start()
@@ -500,7 +503,9 @@ class ChatMixin:
                              "[1], [2]. If they don't contain the answer, say so.\n\n" + library.format_sources(hits))
                     req.sources = "\n".join(
                         f"{i}. {h['name']}" + (f", page {h['page']}" if h["page"] else "") for i, h in enumerate(hits, 1))
-            if req.web and action == "CHAT" and extra is None:  # 🌐 Web is on: look the question up first
+            auto_live = (not req.web and get_setting("internet") == "1" and not req.images
+                         and web.needs_live(req.message))  # present-day question: the AI's own facts are old
+            if (req.web or auto_live) and action == "CHAT" and extra is None:  # look the question up first
                 put("progress", "Working out what to search for...")
                 query = assistant.search_query(req.message, history, model=model)
                 try:

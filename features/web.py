@@ -141,6 +141,29 @@ NEWSY = re.compile(r"\b(news|latest|today|yesterday|this week|recent|recently|cu
                    r"result|results|update|updates|announced|launch|election|match|20\d\d)\b", re.I)
 
 
+# Questions whose answer changes over time: SATVEX looks these up online automatically
+# (when Internet is on), even if the 🌐 Web button is off, because the AI's own knowledge is old.
+LIVE = re.compile(
+    r"\b(news|headlines?|latest|newest|today'?s?|tonight|yesterday|tomorrow|this (week|month|year)|"
+    r"last (week|month)|right now|currently|current(ly)?|at present|presently|present|nowadays|recent(ly)?|"
+    r"upcoming|so far|as of|live|trending|breaking|"
+    r"price of|prices?|rate of|exchange rate|stock|share price|sensex|nifty|gold rate|petrol|"
+    r"score|scores|won|winner|wins|results?|standings|match(es)?|tournament|election|polls?|"
+    r"released?|releasing|launch(ed|es)?|announced|box office|ceo of|president of|prime minister|chief minister|"
+    r"20(2[6-9]|[3-9]\d))\b", re.I)
+_NOT_LIVE = re.compile(r"\b(code|function|python|java|error|bug|essay|poem|story|explain how|definition|"
+                       r"meaning of|translate|my (task|note|reminder|habit)s?)\b", re.I)
+
+
+def needs_live(message):
+    """True when a plain chat message asks about present-day facts (news, prices, scores, who holds a
+    post now, recent releases...) that the offline model can't know."""
+    m = (message or "").strip()
+    if len(m) < 6 or _NOT_LIVE.search(m):
+        return False
+    return LIVE.search(m) is not None
+
+
 def _clean(s):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", s or "")).split())
 

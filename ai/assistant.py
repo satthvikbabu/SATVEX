@@ -56,6 +56,44 @@ def _client():
     return ollama
 
 
+def ollama_running(timeout=2):
+    import httpx
+    try:
+        return httpx.get("http://127.0.0.1:11434/api/version", timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+def ensure_ollama(wait=25):
+    """Start Ollama (the program that runs the Qwen models) if it isn't running. Returns True when it is up."""
+    if ollama_running():
+        return True
+    import os
+    import shutil
+    import subprocess
+    import time
+    local = os.environ.get("LOCALAPPDATA", "")
+    app = os.path.join(local, "Programs", "Ollama", "ollama app.exe")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    try:
+        if os.path.exists(app):
+            subprocess.Popen([app], creationflags=flags, close_fds=True)
+        else:
+            exe = shutil.which("ollama") or os.path.join(local, "Programs", "Ollama", "ollama.exe")
+            if not os.path.exists(exe):
+                return False
+            subprocess.Popen([exe, "serve"], creationflags=flags, close_fds=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(1)
+        if ollama_running():
+            return True
+    return False
+
+
 def model_name(mode="fast"):
     """The chat model for a mode: "fast" (the default model) or "smart" (bigger and slower)."""
     if mode == "smart":
@@ -355,6 +393,8 @@ def stream_ai(message, history=None, context=None, attachments=None, cancel_even
     messages = build_messages(message, history, context, attachments, images=images, model=model)
     if extra_system:
         messages.insert(1, {"role": "system", "content": extra_system})
+    if not ollama_running():
+        ensure_ollama()
     response = _client().chat(model=model, stream=True, options=_options(), messages=messages)
     try:
         for part in response:
@@ -439,7 +479,8 @@ def friendly_error(exc):
         m = model_name()
         return f"The model **{m}** is not installed. Open a terminal and run:\n\n```\nollama pull {m}\n```"
     if any(k in low for k in ("connect", "refused", "10061", "failed to establish", "timed out")):
-        return ("I can't reach Ollama. Start the **Ollama** app (it runs in the system tray), then try again.\n\n"
+        return ("I can't reach Ollama, the program that runs the Qwen AI model, and starting it automatically "
+                "didn't work. Open the **Ollama** app from the Start menu, then try again.\n\n"
                 "Your tasks, notes and chats are not affected.")
     if isinstance(exc, ImportError):
         return "The Python package **ollama** is missing. Run `SATVEX_Setup.bat` again."
