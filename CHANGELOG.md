@@ -3,7 +3,7 @@
 ## 6.1.3 - Up-to-date answers without extra clicks
 - Questions about present-day facts (news, prices, scores, who holds a post now, new releases, years from 2026)
   are looked up online automatically when Internet is on, even if the Web button is off.
-- SATVEX starts Ollama (the program that runs the Qwen models) by itself if it isn't running.
+- SATVEX starts Ollama (the program that runs the Qwen models) hidden in the background if it isn't running.
 - 1 new test (61 in total).
 
 ## 6.1.2 - Knows which model it is

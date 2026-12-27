@@ -73,17 +73,14 @@ def ensure_ollama(wait=25):
     import subprocess
     import time
     local = os.environ.get("LOCALAPPDATA", "")
-    app = os.path.join(local, "Programs", "Ollama", "ollama app.exe")
+    exe = shutil.which("ollama") or os.path.join(local, "Programs", "Ollama", "ollama.exe")
+    if not os.path.exists(exe):
+        return False
+    # Run only the background server (no window), not the Ollama desktop app.
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
     try:
-        if os.path.exists(app):
-            subprocess.Popen([app], creationflags=flags, close_fds=True)
-        else:
-            exe = shutil.which("ollama") or os.path.join(local, "Programs", "Ollama", "ollama.exe")
-            if not os.path.exists(exe):
-                return False
-            subprocess.Popen([exe, "serve"], creationflags=flags, close_fds=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([exe, "serve"], creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         return False
     end = time.time() + wait
